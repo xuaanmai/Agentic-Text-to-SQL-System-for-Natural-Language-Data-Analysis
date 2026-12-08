@@ -131,7 +131,9 @@ def ingest_csv_to_duckdb(
             row_count_row = con.execute(f'SELECT COUNT(*) FROM "{safe_name}"').fetchone()
             row_count = int(row_count_row[0]) if row_count_row else 0
 
+            # Lấy thông tin cấu trúc bảng
             desc_rows = con.execute(f'DESCRIBE "{safe_name}"').fetchall()
+            # Chuyển metadata thành các Pydantic model ColumnInfo đã định nghĩa trong state.py
             columns = [
                 ColumnInfo(
                     name=str(row[0]),
@@ -141,8 +143,10 @@ def ingest_csv_to_duckdb(
                 for row in desc_rows
             ]
 
+            # Lấy 10 dòng dữ liệu để làm preview cho LLM hiễu dữ liệu thực tế
             preview_cursor = con.execute(f'SELECT * FROM "{safe_name}" LIMIT 10')
             col_names = [desc[0] for desc in (preview_cursor.description or [])]
+            # chuyển thành dictionary
             preview_rows = [
                 dict(zip(col_names, row, strict=True))
                 for row in preview_cursor.fetchall()
