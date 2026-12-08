@@ -38,8 +38,18 @@ def extract_sql(raw_output: str) -> str:
     if fences:
         sql = fences[-1]
     else:
-        matches = list(re.finditer(r"\b(WITH|SELECT)\b", cleaned, flags=re.IGNORECASE))
-        sql = cleaned[matches[-1].start() :] if matches else cleaned
+        with_matches = list(
+            re.finditer(
+                r"\bWITH\b\s+[a-zA-Z_\"][a-zA-Z0-9_\"]*\s+AS\s*\(",
+                cleaned,
+                flags=re.IGNORECASE,
+            )
+        )
+        if with_matches:
+            sql = cleaned[with_matches[-1].start() :]
+        else:
+            select_matches = list(re.finditer(r"\bSELECT\b", cleaned, flags=re.IGNORECASE))
+            sql = cleaned[select_matches[-1].start() :] if select_matches else cleaned
 
     return sql.strip().rstrip(";").strip()
 
