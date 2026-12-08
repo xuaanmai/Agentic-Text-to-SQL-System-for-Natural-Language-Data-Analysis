@@ -229,3 +229,12 @@ class AgentState(BaseModel):
     budget: BudgetState = Field(default_factory=BudgetState)
     final_response: FinalResponse | None = None
     stop_reason: str | None = None
+
+    @property
+    def schema_ctx(self) -> SchemaContext | None:
+        """Alias for `schema_context`."""
+        return self.schema_context
+
+    @schema_ctx.setter
+    def schema_ctx(self, value: SchemaContext | None) -> None:
+        self.schema_context = value
