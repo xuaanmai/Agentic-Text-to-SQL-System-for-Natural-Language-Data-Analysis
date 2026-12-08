@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -12,7 +13,7 @@ import httpx
 import pandas as pd
 
 from ask2insight.models.sql_generation import ArcticClient, SQLCandidate
-from ask2insight.prompts.loader import render_prompt
+from ask2insight.prompts.loader import load_prompt, render_prompt
 from ask2insight.state import SchemaContext
 from ask2insight.tools.base import BaseTool, ToolResult
 from ask2insight.tools.sql_exec import execute_sql
@@ -66,31 +67,52 @@ def _format_profiles(schema_ctx: SchemaContext) -> str:
     return "\n".join(lines)
 
 
-def generate_sql(
-    arctic: ArcticClient,
+def _build_sql_prompt_and_system(
     question: str,
     schema_ctx: SchemaContext,
     previous_errors: list[str] | None = None,
-) -> ToolResult:
-    """Build the SQL task prompt from schema context and generate SQL via ArcticClient."""
-    ddl = "\n".join(t.ddl for t in schema_ctx.tables) or "Không có bảng nào."
+    previous_sql: str | None = None,
+    current_date: str | None = None,
+) -> tuple[str | None, str]:
+    ddl = "\n".join(t.ddl for t in schema_ctx.tables) or "None"
     profiles_text = _format_profiles(schema_ctx)
-    errors_text = (
-        "\n".join(f"- {err}" for err in previous_errors)
-        if previous_errors
-        else "Không có lỗi trước đó."
-    )
+    errors_text = "\n".join(f"- {err}" for err in previous_errors) if previous_errors else "None"
+    prev_sql_text = previous_sql or "None"
+    date_text = current_date or date.today().isoformat()
 
+    meta, _ = load_prompt("sql_task_builder")
+    system_prompt = meta.get("system_prompt")
     prompt = render_prompt(
         "sql_task_builder",
         question=question,
         ddl=ddl,
         profiles=profiles_text,
         previous_errors=errors_text,
+        previous_sql=prev_sql_text,
+        current_date=date_text,
+    )
+    return str(system_prompt) if system_prompt else None, prompt
+
+
+def generate_sql(
+    arctic: ArcticClient,
+    question: str,
+    schema_ctx: SchemaContext,
+    previous_errors: list[str] | None = None,
+    previous_sql: str | None = None,
+    current_date: str | None = None,
+) -> ToolResult:
+    """Build the SQL task prompt from schema context and generate SQL via ArcticClient."""
+    system_prompt, prompt = _build_sql_prompt_and_system(
+        question=question,
+        schema_ctx=schema_ctx,
+        previous_errors=previous_errors,
+        previous_sql=previous_sql,
+        current_date=current_date,
     )
 
     try:
-        clean_sql, raw_output = arctic.generate(prompt)
+        clean_sql, raw_output = arctic.generate(prompt, system_prompt=system_prompt)
         return ToolResult.success(
             data={
                 "sql": clean_sql,
@@ -116,28 +138,23 @@ def generate_and_select_best_sql(
     timeout_s: float = 30.0,
     max_result_rows: int = 10000,
     previous_errors: list[str] | None = None,
+    previous_sql: str | None = None,
+    current_date: str | None = None,
 ) -> ToolResult:
     """Generate N SQL candidates, filter invalid/timed-out ones, cluster by output, and vote."""
     num_candidates = arctic.config.num_candidates if n is None else n
     temp = arctic.config.temperature if temperature is None else temperature
-    ddl = "\n".join(t.ddl for t in schema_ctx.tables) or "Không có bảng nào."
-    profiles_text = _format_profiles(schema_ctx)
-    errors_text = (
-        "\n".join(f"- {err}" for err in previous_errors)
-        if previous_errors
-        else "Không có lỗi trước đó."
-    )
-    prompt = render_prompt(
-        "sql_task_builder",
+    system_prompt, prompt = _build_sql_prompt_and_system(
         question=question,
-        ddl=ddl,
-        profiles=profiles_text,
-        previous_errors=errors_text,
+        schema_ctx=schema_ctx,
+        previous_errors=previous_errors,
+        previous_sql=previous_sql,
+        current_date=current_date,
     )
 
     try:
         candidates: list[SQLCandidate] = arctic.generate_candidates(
-            prompt, n=num_candidates, temperature=temp
+            prompt, n=num_candidates, temperature=temp, system_prompt=system_prompt
         )
     except (httpx.HTTPError, ValueError, RuntimeError, KeyError) as exc:
         return ToolResult.fail(

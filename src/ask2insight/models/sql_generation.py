@@ -91,13 +91,22 @@ class ArcticClient:
         prompt: str,
         temperature: float = 0.0,
         max_tokens: int = 1024,
+        system_prompt: str | None = None,
     ) -> tuple[str, str]:
         """Generate SQL from a prompt and return `(clean_sql, raw_output)`."""
         if self.backend == "vllm":
-            raw_output = self._call_vllm(prompt, temperature=temperature, max_tokens=max_tokens)
+            raw_output = self._call_vllm(
+                prompt,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                system_prompt=system_prompt,
+            )
         elif self.backend == "huggingface":
             raw_output = self._call_huggingface(
-                prompt, temperature=temperature, max_tokens=max_tokens
+                prompt,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                system_prompt=system_prompt,
             )
         elif self.backend == "mock":
             raw_output = self._call_mock(prompt)
@@ -112,27 +121,49 @@ class ArcticClient:
         n: int | None = None,
         temperature: float | None = None,
         max_tokens: int = 1024,
+        system_prompt: str | None = None,
     ) -> list[SQLCandidate]:
         """Generate up to `n` candidate SQL queries with generation probabilities."""
         num_candidates = self.config.num_candidates if n is None else n
         temp = self.config.temperature if temperature is None else temperature
 
         if num_candidates <= 1:
-            sql, raw = self.generate(prompt, temperature=0.0, max_tokens=max_tokens)
+            sql, raw = self.generate(
+                prompt,
+                temperature=0.0,
+                max_tokens=max_tokens,
+                system_prompt=system_prompt,
+            )
             return [SQLCandidate(sql=sql, raw_output=raw, probability=1.0)]
 
         if self.backend == "vllm":
             return self._call_vllm_candidates(
-                prompt, n=num_candidates, temperature=temp, max_tokens=max_tokens
+                prompt,
+                n=num_candidates,
+                temperature=temp,
+                max_tokens=max_tokens,
+                system_prompt=system_prompt,
             )
         if self.backend == "mock":
             return self._call_mock_candidates(prompt, n=num_candidates)
 
         candidates: list[SQLCandidate] = []
         for _ in range(num_candidates):
-            sql, raw = self.generate(prompt, temperature=temp, max_tokens=max_tokens)
+            sql, raw = self.generate(
+                prompt,
+                temperature=temp,
+                max_tokens=max_tokens,
+                system_prompt=system_prompt,
+            )
             candidates.append(SQLCandidate(sql=sql, raw_output=raw, probability=0.0))
         return candidates
+
+    def _build_messages(self, prompt: str, system_prompt: str | None) -> list[dict[str, str]]:
+        messages: list[dict[str, str]] = []
+        if system_prompt:
+            messages.append({"role": "system", "content": system_prompt})
+        messages.append({"role": "user", "content": prompt})
+        return messages
 
     def _call_vllm_candidates(
         self,
@@ -140,12 +171,13 @@ class ArcticClient:
         n: int,
         temperature: float,
         max_tokens: int,
+        system_prompt: str | None = None,
     ) -> list[SQLCandidate]:
         base = self.config.base_url.rstrip("/")
         url = f"{base}/chat/completions" if base.endswith("/v1") else f"{base}/v1/chat/completions"
         payload = {
             "model": self.config.model,
-            "messages": [{"role": "user", "content": prompt}],
+            "messages": self._build_messages(prompt, system_prompt),
             "temperature": temperature,
             "max_tokens": max_tokens,
             "n": n,
@@ -192,13 +224,19 @@ class ArcticClient:
             )
         return candidates
 
-    def _call_vllm(self, prompt: str, temperature: float, max_tokens: int) -> str:
+    def _call_vllm(
+        self,
+        prompt: str,
+        temperature: float,
+        max_tokens: int,
+        system_prompt: str | None = None,
+    ) -> str:
         base = self.config.base_url.rstrip("/")
         url = f"{base}/chat/completions" if base.endswith("/v1") else f"{base}/v1/chat/completions"
 
         payload = {
             "model": self.config.model,
-            "messages": [{"role": "user", "content": prompt}],
+            "messages": self._build_messages(prompt, system_prompt),
             "temperature": temperature,
             "max_tokens": max_tokens,
         }
@@ -207,7 +245,13 @@ class ArcticClient:
         data = response.json()
         return str(data["choices"][0]["message"]["content"])
 
-    def _call_huggingface(self, prompt: str, temperature: float, max_tokens: int) -> str:
+    def _call_huggingface(
+        self,
+        prompt: str,
+        temperature: float,
+        max_tokens: int,
+        system_prompt: str | None = None,
+    ) -> str:
         if self._hf_model is None or self._hf_tokenizer is None:
             from transformers import AutoModelForCausalLM, AutoTokenizer
 
@@ -217,7 +261,8 @@ class ArcticClient:
                 device_map="auto",
             )
 
-        inputs = self._hf_tokenizer(prompt, return_tensors="pt")
+        full_prompt = f"{system_prompt}\n\n{prompt}" if system_prompt else prompt
+        inputs = self._hf_tokenizer(full_prompt, return_tensors="pt")
         if hasattr(self._hf_model, "device"):
             inputs = inputs.to(self._hf_model.device)
 
