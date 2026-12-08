@@ -1,0 +1,40 @@
+llm:
+  provider: openai
+  model: gpt-4o-mini
+  temperature: 0.0
+  max_tokens: 4096
+
+arctic:
+  backend: vllm
+  base_url: http://localhost:8000/v1
+  model: Snowflake/Arctic-Text2SQL-R1-7B
+  timeout_seconds: 60
+
+limits:
+  max_tasks: 8
+  max_sql_attempts_per_task: 3
+  max_replans: 2
+  max_outer_loops: 2
+  max_llm_calls: 40
+  max_tokens: 150000
+  max_elapsed_seconds: 120
+  query_timeout_seconds: 30
+  max_rows_to_llm: 50
+  max_result_rows: 10000
+  sql_dialect: duckdb
+
+ingestion:
+  max_file_size_mb: 200
+  datasets_dir: data/datasets
+
+guardrails:
+  enable_pii_masking: true
+  pii_column_patterns:
+    - email
+    - phone
+    - sdt
+    - cccd
+    - cmnd
+    - address
+  python_timeout_seconds: 15
+  python_memory_mb: 512
