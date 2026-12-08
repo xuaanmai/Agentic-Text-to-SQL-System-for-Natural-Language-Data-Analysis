@@ -55,6 +55,10 @@ class SchemaContext(BaseModel):
     tables: list[TableInfo] = Field(default_factory=list)
     profiles: list[ColumnProfile] = Field(default_factory=list)
 
+    def table_names(self) -> list[str]:
+        """Return the list of table names in this schema context."""
+        return [t.name for t in self.tables]
+
 
 class Task(BaseModel):
     """A single SQL or Python analytical task in an execution plan."""
