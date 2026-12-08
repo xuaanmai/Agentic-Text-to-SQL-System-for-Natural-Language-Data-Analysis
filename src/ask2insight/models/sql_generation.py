@@ -2,13 +2,23 @@
 
 from __future__ import annotations
 
+import math
 import re
 from collections import deque
 from typing import Any
 
 import httpx
+from pydantic import BaseModel
 
 from ask2insight.config import ArcticConfig
+
+
+class SQLCandidate(BaseModel):
+    """A single candidate SQL query with its raw output and generation probability."""
+
+    sql: str
+    raw_output: str
+    probability: float = 0.0
 
 
 def extract_sql(raw_output: str) -> str:
@@ -32,6 +42,25 @@ def extract_sql(raw_output: str) -> str:
         sql = cleaned[matches[-1].start() :] if matches else cleaned
 
     return sql.strip().rstrip(";").strip()
+
+
+def _extract_choice_probability(choice: dict[str, Any]) -> float:
+    """Compute geometric-mean token probability from an OpenAI/vLLM choice logprobs object."""
+    logprobs_obj = choice.get("logprobs")
+    if not isinstance(logprobs_obj, dict):
+        return 0.0
+    content_lp = logprobs_obj.get("content")
+    if not isinstance(content_lp, list) or not content_lp:
+        return 0.0
+    token_lps = [
+        float(item["logprob"])
+        for item in content_lp
+        if isinstance(item, dict) and "logprob" in item
+    ]
+    if not token_lps:
+        return 0.0
+    mean_lp = sum(token_lps) / len(token_lps)
+    return math.exp(mean_lp)
 
 
 class ArcticClient:
@@ -76,6 +105,92 @@ class ArcticClient:
             raise ValueError(f"Unsupported Arctic backend: {self.backend}")
 
         return extract_sql(raw_output), raw_output
+
+    def generate_candidates(
+        self,
+        prompt: str,
+        n: int | None = None,
+        temperature: float | None = None,
+        max_tokens: int = 1024,
+    ) -> list[SQLCandidate]:
+        """Generate up to `n` candidate SQL queries with generation probabilities."""
+        num_candidates = self.config.num_candidates if n is None else n
+        temp = self.config.temperature if temperature is None else temperature
+
+        if num_candidates <= 1:
+            sql, raw = self.generate(prompt, temperature=0.0, max_tokens=max_tokens)
+            return [SQLCandidate(sql=sql, raw_output=raw, probability=1.0)]
+
+        if self.backend == "vllm":
+            return self._call_vllm_candidates(
+                prompt, n=num_candidates, temperature=temp, max_tokens=max_tokens
+            )
+        if self.backend == "mock":
+            return self._call_mock_candidates(prompt, n=num_candidates)
+
+        candidates: list[SQLCandidate] = []
+        for _ in range(num_candidates):
+            sql, raw = self.generate(prompt, temperature=temp, max_tokens=max_tokens)
+            candidates.append(SQLCandidate(sql=sql, raw_output=raw, probability=0.0))
+        return candidates
+
+    def _call_vllm_candidates(
+        self,
+        prompt: str,
+        n: int,
+        temperature: float,
+        max_tokens: int,
+    ) -> list[SQLCandidate]:
+        base = self.config.base_url.rstrip("/")
+        url = f"{base}/chat/completions" if base.endswith("/v1") else f"{base}/v1/chat/completions"
+        payload = {
+            "model": self.config.model,
+            "messages": [{"role": "user", "content": prompt}],
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+            "n": n,
+            "logprobs": True,
+        }
+        response = httpx.post(url, json=payload, timeout=self.config.timeout_seconds)
+        response.raise_for_status()
+        data = response.json()
+
+        candidates: list[SQLCandidate] = []
+        for choice in data.get("choices", []):
+            raw_output = str(choice["message"]["content"])
+            prob = _extract_choice_probability(choice)
+            candidates.append(
+                SQLCandidate(
+                    sql=extract_sql(raw_output),
+                    raw_output=raw_output,
+                    probability=prob,
+                )
+            )
+        return candidates
+
+    def _call_mock_candidates(self, prompt: str, n: int) -> list[SQLCandidate]:
+        candidates: list[SQLCandidate] = []
+        for idx in range(n):
+            if self._mock_queue:
+                raw_output = self._mock_queue.popleft()
+            elif self._mock_map:
+                raw_output = self._call_mock(prompt)
+            else:
+                break
+            prob = round(1.0 / (idx + 1), 6)
+            candidates.append(
+                SQLCandidate(
+                    sql=extract_sql(raw_output),
+                    raw_output=raw_output,
+                    probability=prob,
+                )
+            )
+        if not candidates:
+            raw_output = self._call_mock(prompt)
+            candidates.append(
+                SQLCandidate(sql=extract_sql(raw_output), raw_output=raw_output, probability=1.0)
+            )
+        return candidates
 
     def _call_vllm(self, prompt: str, temperature: float, max_tokens: int) -> str:
         base = self.config.base_url.rstrip("/")

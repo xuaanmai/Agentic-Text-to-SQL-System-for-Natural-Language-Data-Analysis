@@ -26,6 +26,8 @@ class ArcticConfig(BaseModel):
     base_url: str = "http://localhost:8000/v1"
     model: str = "Snowflake/Arctic-Text2SQL-R1-7B"
     timeout_seconds: int = 60
+    num_candidates: int = 5
+    temperature: float = 0.7
 
 
 class LimitsConfig(BaseModel):

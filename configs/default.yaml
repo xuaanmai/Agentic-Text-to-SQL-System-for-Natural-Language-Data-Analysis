@@ -9,6 +9,8 @@ arctic:
   base_url: http://localhost:8000/v1
   model: Snowflake/Arctic-Text2SQL-R1-7B
   timeout_seconds: 60
+  num_candidates: 5
+  temperature: 0.7
 
 limits:
   max_tasks: 8
