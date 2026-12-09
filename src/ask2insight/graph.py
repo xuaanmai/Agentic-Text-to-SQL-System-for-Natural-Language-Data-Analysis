@@ -2,15 +2,26 @@
 
 from __future__ import annotations
 
+import hashlib
+
 from ask2insight.agents.responder import run_responder
 from ask2insight.agents.schema_grounding import run_schema_grounding
 from ask2insight.config import AppConfig
 from ask2insight.llm.base import LLMClient
 from ask2insight.models.sql_generation import ArcticClient
 from ask2insight.state import AgentState, Evidence, RouteDecision
+from ask2insight.tools.base import ToolError
 from ask2insight.tools.sql_exec import execute_sql
 from ask2insight.tools.sql_generate import generate_sql
 from ask2insight.tools.sql_validate import validate_sql
+
+
+def _format_tool_error(error: ToolError | None, fallback: str) -> str:
+    if error is None:
+        return fallback
+    if error.suggested_fix:
+        return f"{error.message} (Gợi ý: {error.suggested_fix})"
+    return error.message
 
 
 class Ask2InsightGraph:
@@ -27,7 +38,7 @@ class Ask2InsightGraph:
         self.arctic_client = arctic_client or ArcticClient(self.config.arctic)
 
     def run_sql_only(self, state: AgentState) -> AgentState:
-        """Execute the v1 `sql_only` pipeline and populate `state.final_response`."""
+        """Execute the `sql_only` pipeline with bounded self-repair retries."""
         if state.route_decision is None:
             state.route_decision = RouteDecision(
                 route="sql_only",
@@ -38,55 +49,76 @@ class Ask2InsightGraph:
         state = run_schema_grounding(state, self.config)
         assert state.schema_ctx is not None
 
-        gen_res = generate_sql(
-            arctic=self.arctic_client,
-            question=state.question,
-            schema_ctx=state.schema_ctx,
-        )
-        if not gen_res.ok:
-            state.stop_reason = (
-                gen_res.error.message if gen_res.error else "Không thể sinh câu SQL."
-            )
-            return run_responder(state, self.config)
-
+        max_attempts = max(1, self.config.limits.max_sql_attempts_per_task)
         preview_limit = self.config.limits.sql_only_preview_rows
-        raw_sql = str(gen_res.data["sql"])
-        val_res = validate_sql(
-            sql=raw_sql,
-            schema_ctx=state.schema_ctx,
-            max_result_rows=preview_limit,
-        )
-        if not val_res.ok:
-            state.stop_reason = (
-                val_res.error.message if val_res.error else "Câu SQL không hợp lệ."
+        previous_sql: str | None = None
+        previous_errors: list[str] = []
+        seen_sql_hashes: set[str] = set()
+
+        for attempt in range(max_attempts):
+            gen_res = generate_sql(
+                arctic=self.arctic_client,
+                question=state.question,
+                schema_ctx=state.schema_ctx,
+                previous_errors=previous_errors or None,
+                previous_sql=previous_sql,
             )
+            if not gen_res.ok:
+                state.stop_reason = _format_tool_error(
+                    gen_res.error, "Không thể sinh câu SQL."
+                )
+                break
+
+            raw_sql = str(gen_res.data["sql"])
+            sql_hash = hashlib.sha256(raw_sql.strip().encode("utf-8")).hexdigest()
+            if sql_hash in seen_sql_hashes:
+                last_err = previous_errors[-1] if previous_errors else raw_sql
+                state.stop_reason = f"Mô hình lặp lại câu SQL đã lỗi trước đó: {last_err}"
+                break
+            seen_sql_hashes.add(sql_hash)
+
+            val_res = validate_sql(
+                sql=raw_sql,
+                schema_ctx=state.schema_ctx,
+                max_result_rows=preview_limit,
+            )
+            if not val_res.ok:
+                err_msg = _format_tool_error(val_res.error, "Câu SQL không hợp lệ.")
+                previous_sql = raw_sql
+                previous_errors.append(err_msg)
+                state.stop_reason = err_msg
+                continue
+
+            validated_sql = str(val_res.data)
+            exec_res = execute_sql(
+                db_path=state.db_path,
+                sql=validated_sql,
+                timeout_s=float(self.config.limits.query_timeout_seconds),
+                max_result_rows=preview_limit,
+            )
+            if not exec_res.ok:
+                err_msg = _format_tool_error(exec_res.error, "Thực thi SQL thất bại.")
+                previous_sql = validated_sql
+                previous_errors.append(err_msg)
+                state.stop_reason = err_msg
+                continue
+
+            state.stop_reason = None
+            exec_data = exec_res.data
+            evidence = Evidence(
+                id="ev_sql_1",
+                task_id="sql_only",
+                sql=validated_sql,
+                n_rows=int(exec_data["n_rows"]),
+                columns=list(exec_data["columns"]),
+                summary={
+                    "preview_rows": exec_data["rows"],
+                    "truncated": exec_data["truncated"],
+                    "elapsed_ms": exec_data["elapsed_ms"],
+                    "attempts": attempt + 1,
+                },
+            )
+            state.evidences[evidence.id] = evidence
             return run_responder(state, self.config)
 
-        validated_sql = str(val_res.data)
-        exec_res = execute_sql(
-            db_path=state.db_path,
-            sql=validated_sql,
-            timeout_s=float(self.config.limits.query_timeout_seconds),
-            max_result_rows=preview_limit,
-        )
-        if not exec_res.ok:
-            state.stop_reason = (
-                exec_res.error.message if exec_res.error else "Thực thi SQL thất bại."
-            )
-            return run_responder(state, self.config)
-
-        exec_data = exec_res.data
-        evidence = Evidence(
-            id="ev_sql_1",
-            task_id="sql_only",
-            sql=validated_sql,
-            n_rows=int(exec_data["n_rows"]),
-            columns=list(exec_data["columns"]),
-            summary={
-                "preview_rows": exec_data["rows"],
-                "truncated": exec_data["truncated"],
-                "elapsed_ms": exec_data["elapsed_ms"],
-            },
-        )
-        state.evidences[evidence.id] = evidence
         return run_responder(state, self.config)
