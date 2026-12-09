@@ -43,6 +43,8 @@ class LimitsConfig(BaseModel):
     query_timeout_seconds: int = 30
     max_rows_to_llm: int = 50
     max_result_rows: int = 10000
+    sql_only_preview_rows: int = 5
+    markdown_preview_rows: int = 5
     sql_dialect: str = "duckdb"
 
 

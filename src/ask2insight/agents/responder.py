@@ -7,6 +7,7 @@ from typing import Any
 
 import pandas as pd
 
+from ask2insight.config import AppConfig
 from ask2insight.state import AgentState, Evidence, FinalResponse
 
 
@@ -37,8 +38,11 @@ def _rows_to_markdown_table(rows: list[dict[str, Any]], max_rows: int = 5) -> st
     return "\n".join([header, separator, *body_lines])
 
 
-def run_responder(state: AgentState) -> AgentState:
+def run_responder(state: AgentState, config: AppConfig | None = None) -> AgentState:
     """Package `AgentState` into `FinalResponse` (v1 supports `sql_only` route)."""
+    cfg = config or AppConfig()
+    preview_limit = cfg.limits.sql_only_preview_rows
+    markdown_limit = cfg.limits.markdown_preview_rows
     route = state.route_decision.route if state.route_decision else "sql_only"
 
     sql_queries: list[dict[str, Any]] = []
@@ -54,7 +58,7 @@ def run_responder(state: AgentState) -> AgentState:
                     "sql": ev.sql,
                 }
             )
-        tables_preview[ev.id] = _extract_preview_rows(ev, max_rows=5)
+        tables_preview[ev.id] = _extract_preview_rows(ev, max_rows=preview_limit)
 
     if state.plan:
         for task in state.plan.tasks:
@@ -73,7 +77,7 @@ def run_responder(state: AgentState) -> AgentState:
                 md_parts.append(f"**Kết quả truy vấn (`{ev_id}` — {ev.n_rows} dòng):**")
                 if ev.sql:
                     md_parts.append(f"```sql\n{ev.sql}\n```")
-                md_parts.append(_rows_to_markdown_table(rows, max_rows=10))
+                md_parts.append(_rows_to_markdown_table(rows, max_rows=markdown_limit))
         else:
             md_parts.append("Không có kết quả truy vấn nào được thực thi thành công.")
         answer_markdown = "\n\n".join(md_parts)
