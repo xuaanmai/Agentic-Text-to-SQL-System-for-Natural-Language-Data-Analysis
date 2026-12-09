@@ -10,7 +10,7 @@ import pandas as pd
 from ask2insight.state import AgentState, Evidence, FinalResponse
 
 
-def _extract_preview_rows(ev: Evidence, max_rows: int = 20) -> list[dict[str, Any]]:
+def _extract_preview_rows(ev: Evidence, max_rows: int = 5) -> list[dict[str, Any]]:
     preview = ev.summary.get("preview_rows") or ev.summary.get("rows")
     if isinstance(preview, list):
         return list(preview[:max_rows])
@@ -22,7 +22,7 @@ def _extract_preview_rows(ev: Evidence, max_rows: int = 20) -> list[dict[str, An
     return []
 
 
-def _rows_to_markdown_table(rows: list[dict[str, Any]], max_rows: int = 10) -> str:
+def _rows_to_markdown_table(rows: list[dict[str, Any]], max_rows: int = 5) -> str:
     if not rows:
         return "_Không có dữ liệu trả về._"
 
@@ -54,7 +54,7 @@ def run_responder(state: AgentState) -> AgentState:
                     "sql": ev.sql,
                 }
             )
-        tables_preview[ev.id] = _extract_preview_rows(ev, max_rows=20)
+        tables_preview[ev.id] = _extract_preview_rows(ev, max_rows=5)
 
     if state.plan:
         for task in state.plan.tasks:
