@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import tempfile
 import unicodedata
 from pathlib import Path
 from typing import Any
@@ -88,6 +89,9 @@ def detect_encoding(file_path: Path) -> str:
     with file_path.open("rb") as f:
         sample = f.read(65536)
 
+    if sample.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return "utf-16"
+
     for encoding in ("utf-8-sig", "utf-8", "cp1258", "latin1"):
         try:
             sample.decode(encoding)
@@ -96,6 +100,17 @@ def detect_encoding(file_path: Path) -> str:
             continue
 
     return "latin1"
+
+
+def _validate_text_csv(file_path: Path, encoding: str) -> None:
+    if encoding == "utf-16":
+        return
+    with file_path.open("rb") as f:
+        sample = f.read(65536)
+    if b"\x00" in sample:
+        raise CSVUploadError(
+            f"File '{file_path.name}' không phải CSV văn bản hợp lệ (chứa byte null)."
+        )
 
 
 def ingest_csv_to_duckdb(
@@ -120,37 +135,57 @@ def ingest_csv_to_duckdb(
 
     safe_name = sanitize_identifier(table_name or csv_path.name)
     db_path.parent.mkdir(parents=True, exist_ok=True)
+    encoding = detect_encoding(csv_path)
+    _validate_text_csv(csv_path, encoding)
 
     try:
-        with duckdb.connect(str(db_path), read_only=False) as con:
-            con.execute(
-                f'CREATE OR REPLACE TABLE "{safe_name}" '
-                "AS SELECT * FROM read_csv_auto(?, header=true)",
-                [str(csv_path)],
-            )
-            row_count_row = con.execute(f'SELECT COUNT(*) FROM "{safe_name}"').fetchone()
-            row_count = int(row_count_row[0]) if row_count_row else 0
-
-            # Lấy thông tin cấu trúc bảng
-            desc_rows = con.execute(f'DESCRIBE "{safe_name}"').fetchall()
-            # Chuyển metadata thành các Pydantic model ColumnInfo đã định nghĩa trong state.py
-            columns = [
-                ColumnInfo(
-                    name=str(row[0]),
-                    dtype=str(row[1]),
-                    nullable=(str(row[2]).upper() == "YES") if len(row) > 2 else True,
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            source_path = csv_path
+            if encoding not in ("utf-8", "utf-8-sig"):
+                utf8_path = Path(tmp_dir) / f"{safe_name}.utf8.csv"
+                utf8_path.write_text(
+                    csv_path.read_text(encoding=encoding),
+                    encoding="utf-8",
                 )
-                for row in desc_rows
-            ]
+                source_path = utf8_path
 
-            # Lấy 10 dòng dữ liệu để làm preview cho LLM hiễu dữ liệu thực tế
-            preview_cursor = con.execute(f'SELECT * FROM "{safe_name}" LIMIT 10')
-            col_names = [desc[0] for desc in (preview_cursor.description or [])]
-            # chuyển thành dictionary
-            preview_rows = [
-                dict(zip(col_names, row, strict=True))
-                for row in preview_cursor.fetchall()
-            ]
+            with duckdb.connect(str(db_path), read_only=False) as con:
+                try:
+                    con.execute(
+                        f'CREATE OR REPLACE TABLE "{safe_name}" '
+                        "AS SELECT * FROM read_csv_auto(?, header=true)",
+                        [str(source_path)],
+                    )
+                except duckdb.Error:
+                    con.execute(
+                        f'CREATE OR REPLACE TABLE "{safe_name}" '
+                        "AS SELECT * FROM read_csv_auto(?, header=true, "
+                        "strict_mode=false, null_padding=true)",
+                        [str(source_path)],
+                    )
+                row_count_row = con.execute(f'SELECT COUNT(*) FROM "{safe_name}"').fetchone()
+                row_count = int(row_count_row[0]) if row_count_row else 0
+
+                # Lấy thông tin cấu trúc bảng
+                desc_rows = con.execute(f'DESCRIBE "{safe_name}"').fetchall()
+                # Chuyển metadata thành các Pydantic model ColumnInfo đã định nghĩa trong state.py
+                columns = [
+                    ColumnInfo(
+                        name=str(row[0]),
+                        dtype=str(row[1]),
+                        nullable=(str(row[2]).upper() == "YES") if len(row) > 2 else True,
+                    )
+                    for row in desc_rows
+                ]
+
+                # Lấy 10 dòng dữ liệu để làm preview cho LLM hiễu dữ liệu thực tế
+                preview_cursor = con.execute(f'SELECT * FROM "{safe_name}" LIMIT 5')
+                col_names = [desc[0] for desc in (preview_cursor.description or [])]
+                # chuyển thành dictionary
+                preview_rows = [
+                    dict(zip(col_names, row, strict=True))
+                    for row in preview_cursor.fetchall()
+                ]
     except duckdb.Error as exc:
         raise CSVUploadError(
             f"Không thể nạp file CSV '{csv_path.name}' vào bảng '{safe_name}': {exc}"

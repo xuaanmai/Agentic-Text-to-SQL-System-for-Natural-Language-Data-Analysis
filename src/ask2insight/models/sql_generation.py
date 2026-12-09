@@ -175,6 +175,12 @@ class ArcticClient:
         messages.append({"role": "user", "content": prompt})
         return messages
 
+    def _build_vllm_headers(self) -> dict[str, str]:
+        headers: dict[str, str] = {}
+        if self.config.api_key:
+            headers["Authorization"] = f"Bearer {self.config.api_key}"
+        return headers
+
     def _call_vllm_candidates(
         self,
         prompt: str,
@@ -193,7 +199,12 @@ class ArcticClient:
             "n": n,
             "logprobs": True,
         }
-        response = httpx.post(url, json=payload, timeout=self.config.timeout_seconds)
+        response = httpx.post(
+            url,
+            json=payload,
+            headers=self._build_vllm_headers(),
+            timeout=self.config.timeout_seconds,
+        )
         response.raise_for_status()
         data = response.json()
 
@@ -250,7 +261,12 @@ class ArcticClient:
             "temperature": temperature,
             "max_tokens": max_tokens,
         }
-        response = httpx.post(url, json=payload, timeout=self.config.timeout_seconds)
+        response = httpx.post(
+            url,
+            json=payload,
+            headers=self._build_vllm_headers(),
+            timeout=self.config.timeout_seconds,
+        )
         response.raise_for_status()
         data = response.json()
         return str(data["choices"][0]["message"]["content"])

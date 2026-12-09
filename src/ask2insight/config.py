@@ -25,6 +25,7 @@ class ArcticConfig(BaseModel):
     backend: str = "vllm"
     base_url: str = "http://localhost:8000/v1"
     model: str = "Snowflake/Arctic-Text2SQL-R1-7B"
+    api_key: str | None = None
     timeout_seconds: int = 60
     num_candidates: int = 5
     temperature: float = 0.7
@@ -93,10 +94,18 @@ def load_config(yaml_path: str | Path = "configs/default.yaml") -> AppConfig:
         llm_section["provider"] = llm_provider
     if llm_model := os.getenv("LLM_MODEL"):
         llm_section["model"] = llm_model
-    if arctic_backend := os.getenv("ARCTIC_BACKEND"):
+    if arctic_backend := (os.getenv("SQL_GENERATE_MODEL_BACKEND") or os.getenv("ARCTIC_BACKEND")):
         arctic_section["backend"] = arctic_backend
-    if arctic_base_url := os.getenv("ARCTIC_BASE_URL"):
+    if arctic_base_url := (
+        os.getenv("SQL_GENERATE_MODEL_BASE_URL") or os.getenv("ARCTIC_BASE_URL")
+    ):
         arctic_section["base_url"] = arctic_base_url
+    if arctic_model := (os.getenv("SQL_GENERATE_MODEL") or os.getenv("ARCTIC_MODEL")):
+        arctic_section["model"] = arctic_model
+    if arctic_api_key := (
+        os.getenv("SQL_GENERATE_MODEL_API_KEY") or os.getenv("ARCTIC_API_KEY")
+    ):
+        arctic_section["api_key"] = arctic_api_key
     if data_dir := os.getenv("DATA_DIR"):
         raw["data_dir"] = data_dir
         ingestion_section["datasets_dir"] = str(Path(data_dir) / "datasets")
