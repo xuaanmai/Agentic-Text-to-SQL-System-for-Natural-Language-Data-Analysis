@@ -46,7 +46,8 @@ class Ask2InsightGraph:
                 reason="run_sql_only",
             )
 
-        state = run_schema_grounding(state, self.config)
+        if state.schema_ctx is None:
+            state = run_schema_grounding(state, self.config)
         assert state.schema_ctx is not None
 
         max_attempts = max(1, self.config.limits.max_sql_attempts_per_task)
