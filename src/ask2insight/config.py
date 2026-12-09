@@ -29,6 +29,7 @@ class ArcticConfig(BaseModel):
     timeout_seconds: int = 60
     num_candidates: int = 5
     temperature: float = 0.7
+    max_profile_chars: int = 6000
 
 
 class LimitsConfig(BaseModel):

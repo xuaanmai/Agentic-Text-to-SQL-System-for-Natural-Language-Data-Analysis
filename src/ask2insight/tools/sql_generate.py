@@ -50,20 +50,50 @@ def _canonical_result_signature(df: pd.DataFrame) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
-def _format_profiles(schema_ctx: SchemaContext) -> str:
+def _compact_top_values(top_values: list[Any], limit: int = 3) -> list[str]:
+    items: list[str] = []
+    for entry in top_values[:limit]:
+        val = entry.get("value") if isinstance(entry, dict) else entry
+        s = str(val)
+        if len(s) > 40:
+            s = s[:37] + "..."
+        items.append(s)
+    return items
+
+
+def _format_profiles(
+    schema_ctx: SchemaContext,
+    question: str = "",
+    max_chars: int = 6000,
+) -> str:
     if not schema_ctx.profiles:
-        return "Không có thông tin thống kê cột."
+        return "None"
+
+    q_lower = question.lower()
+    # Prioritize columns mentioned in the question so relevant profiles are never truncated
+    ordered = sorted(
+        schema_ctx.profiles,
+        key=lambda p: (0 if p.column.lower() in q_lower else 1, p.table, p.column),
+    )
 
     lines: list[str] = []
-    for p in schema_ctx.profiles:
-        parts = [
-            f"- {p.table}.{p.column}: distinct={p.distinct_count}, null_rate={p.null_rate}"
-        ]
-        if p.top_values:
-            parts.append(f"top={p.top_values[:5]}")
+    total_chars = 0
+    for p in ordered:
+        parts = [f"- {p.table}.{p.column}: distinct={p.distinct_count}"]
+        if p.null_rate > 0:
+            parts.append(f"null={p.null_rate}")
         if p.min_val is not None or p.max_val is not None:
             parts.append(f"range=[{p.min_val}, {p.max_val}]")
-        lines.append(", ".join(parts))
+        elif p.top_values:
+            parts.append(f"top={_compact_top_values(p.top_values, limit=3)}")
+
+        line = ", ".join(parts)
+        if total_chars + len(line) + 1 > max_chars:
+            lines.append(f"... ({len(ordered) - len(lines)} more columns omitted)")
+            break
+        lines.append(line)
+        total_chars += len(line) + 1
+
     return "\n".join(lines)
 
 
@@ -73,9 +103,12 @@ def _build_sql_prompt_and_system(
     previous_errors: list[str] | None = None,
     previous_sql: str | None = None,
     current_date: str | None = None,
+    max_profile_chars: int = 6000,
 ) -> tuple[str | None, str]:
     ddl = "\n".join(t.ddl for t in schema_ctx.tables) or "None"
-    profiles_text = _format_profiles(schema_ctx)
+    profiles_text = _format_profiles(
+        schema_ctx, question=question, max_chars=max_profile_chars
+    )
     errors_text = "\n".join(f"- {err}" for err in previous_errors) if previous_errors else "None"
     prev_sql_text = previous_sql or "None"
     date_text = current_date or date.today().isoformat()
@@ -109,6 +142,7 @@ def generate_sql(
         previous_errors=previous_errors,
         previous_sql=previous_sql,
         current_date=current_date,
+        max_profile_chars=arctic.config.max_profile_chars,
     )
 
     try:
@@ -150,6 +184,7 @@ def generate_and_select_best_sql(
         previous_errors=previous_errors,
         previous_sql=previous_sql,
         current_date=current_date,
+        max_profile_chars=arctic.config.max_profile_chars,
     )
 
     try:
