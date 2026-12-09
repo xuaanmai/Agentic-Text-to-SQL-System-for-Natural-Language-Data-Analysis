@@ -69,3 +69,10 @@ def test_validate_sql_adds_limit_automatically(sample_schema: SchemaContext) -> 
     res = validate_sql("SELECT order_id, amount FROM sales", sample_schema, max_result_rows=100)
     assert res.ok
     assert "LIMIT 100" in res.data
+
+
+def test_validate_sql_handles_unclosed_string_token_error(sample_schema: SchemaContext) -> None:
+    res = validate_sql("SELECT * FROM sales WHERE city = 'unclosed", sample_schema)
+    assert not res.ok
+    assert res.error is not None
+    assert res.error.code == "SQL_PARSE_ERROR"
