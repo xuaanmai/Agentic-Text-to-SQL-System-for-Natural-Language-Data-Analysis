@@ -23,12 +23,16 @@ flowchart TD
     I --> J
 
     J --> K["Kiểm tra an toàn cú pháp và bảng hợp lệ"]
-    K --> L["Thực thi ở chế độ chỉ đọc có giới hạn thời gian"]
+    K -- "Lỗi cú pháp / sai bảng" --> Retry{"Còn lượt sửa lỗi & không trùng lặp?"}
+    K -- "Hợp lệ" --> L["Thực thi ở chế độ chỉ đọc có giới hạn thời gian"]
     C -. "Chỉ đọc" .-> L
+    L -- "Lỗi thực thi / quá hạn" --> Retry
+    Retry -- "Có (gửi kèm câu sai & lỗi)" --> F
+    Retry -- "Hết lượt / lỗi lặp" --> N
 
     I --> M["Lọc câu hợp lệ, gom nhóm theo kết quả và bỏ phiếu"]
-    L --> M
-    L --> N["Tổng hợp câu truy vấn và dữ liệu xem trước"]
+    L -- "Thành công" --> M
+    L -- "Thành công" --> N["Tổng hợp câu truy vấn và dữ liệu xem trước"]
     M --> N
     N --> O["Hiển thị kết quả lên giao diện"]
 ```
@@ -53,7 +57,7 @@ Trước khi yêu cầu mô hình sinh câu truy vấn, hệ thống tự độn
 Hệ thống kết hợp câu hỏi của người dùng với cấu trúc bảng, thống kê giá trị mẫu, mốc thời gian hiện tại và thông tin lỗi từ lần thử trước (nếu có), đồng thời hướng dẫn mô hình tuân thủ đúng cú pháp của công cụ truy vấn đích.
 
 Hệ thống hỗ trợ linh hoạt ba phương thức kết nối mô hình (gọi qua dịch vụ API có khóa xác thực, chạy mô hình cục bộ, hoặc giả lập phục vụ kiểm thử) và hai chế độ làm việc:
-- **Chế độ sinh một câu**: Sinh trực tiếp một câu truy vấn duy nhất để ưu tiên tốc độ phản hồi.
+- **Chế độ sinh một câu kèm vòng lặp tự sửa lỗi**: Hệ thống không chỉ sinh một lần rồi dừng, mà vận hành theo vòng lặp có giới hạn số lần thử. Nếu câu truy vấn bị từ chối ở bước kiểm tra cú pháp hoặc gặp lỗi khi thực thi, hệ thống sẽ tự động thu thập câu truy vấn vừa sai, nguyên nhân lỗi và gợi ý khắc phục để gửi ngược lại cho mô hình ở lượt tiếp theo. Đồng thời, hệ thống theo dõi dấu vân tay các câu đã thử để ngắt ngay nếu mô hình lặp lại đúng câu truy vấn đã lỗi trước đó.
 - **Chế độ sinh nhiều ứng viên và bỏ phiếu đồng thuận**:
   1. Mô hình tạo ra nhiều phương án truy vấn khác nhau cho cùng một câu hỏi.
   2. Hệ thống lọc bỏ toàn bộ các phương án sai cú pháp, sai tên bảng hoặc cột, hoặc bị ngắt do chạy quá thời gian.
