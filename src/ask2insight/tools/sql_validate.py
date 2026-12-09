@@ -7,7 +7,7 @@ from typing import Any
 
 import sqlglot
 from sqlglot import exp
-from sqlglot.errors import ParseError
+from sqlglot.errors import ParseError, TokenError
 
 from ask2insight.state import SchemaContext
 from ask2insight.tools.base import BaseTool, ToolResult
@@ -56,7 +56,7 @@ def validate_sql(
 
     try:
         statements = sqlglot.parse(sql, read="duckdb")
-    except ParseError as exc:
+    except (ParseError, TokenError) as exc:
         clean_err = re.sub(r"\x1b\[[0-9;]*m", "", str(exc))
         return ToolResult.fail(
             code="SQL_PARSE_ERROR",
