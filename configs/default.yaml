@@ -23,8 +23,8 @@ limits:
   query_timeout_seconds: 30
   max_rows_to_llm: 50
   max_result_rows: 10000
-  sql_only_preview_rows: 20
-  markdown_preview_rows: 10
+  sql_only_preview_rows: 5
+  markdown_preview_rows: 5
   sql_dialect: duckdb
 
 ingestion:
