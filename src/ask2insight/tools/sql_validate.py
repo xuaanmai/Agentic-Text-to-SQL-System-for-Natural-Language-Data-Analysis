@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import sqlglot
@@ -56,9 +57,10 @@ def validate_sql(
     try:
         statements = sqlglot.parse(sql, read="duckdb")
     except ParseError as exc:
+        clean_err = re.sub(r"\x1b\[[0-9;]*m", "", str(exc))
         return ToolResult.fail(
             code="SQL_PARSE_ERROR",
-            message=f"Lỗi cú pháp SQL: {exc}",
+            message=f"Lỗi cú pháp SQL: {clean_err}",
             suggested_fix="Kiểm tra lại cú pháp DuckDB SQL.",
         )
 

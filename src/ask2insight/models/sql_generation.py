@@ -21,6 +21,19 @@ class SQLCandidate(BaseModel):
     probability: float = 0.0
 
 
+def _normalize_backtick_identifiers(sql: str) -> str:
+    """Convert SQLite/MySQL backtick identifiers (`col`) to DuckDB double quotes ("col")."""
+    pattern = re.compile(r"('(?:[^']|'')*')|`([^`]+)`")
+
+    def _replace(match: re.Match[str]) -> str:
+        if match.group(1) is not None:
+            return match.group(1)
+        ident = match.group(2).replace('"', '""')
+        return f'"{ident}"'
+
+    return pattern.sub(_replace, sql)
+
+
 def extract_sql(raw_output: str) -> str:
     """Extract clean SQL from raw model output (stripping <think> and markdown fences)."""
     cleaned = re.sub(
@@ -51,7 +64,7 @@ def extract_sql(raw_output: str) -> str:
             select_matches = list(re.finditer(r"\bSELECT\b", cleaned, flags=re.IGNORECASE))
             sql = cleaned[select_matches[-1].start() :] if select_matches else cleaned
 
-    return sql.strip().rstrip(";").strip()
+    return _normalize_backtick_identifiers(sql.strip().rstrip(";").strip())
 
 
 def _extract_choice_probability(choice: dict[str, Any]) -> float:
