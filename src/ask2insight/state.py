@@ -6,7 +6,7 @@ import time
 from datetime import UTC, datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, PrivateAttr, model_validator
 
 
 class RouteDecision(BaseModel):
@@ -230,6 +230,8 @@ class AgentState(BaseModel):
     final_response: FinalResponse | None = None
     stop_reason: str | None = None
 
+    _raw_results: dict[str, Any] = PrivateAttr(default_factory=dict)
+
     @property
     def schema_ctx(self) -> SchemaContext | None:
         """Alias for `schema_context`."""
@@ -238,3 +240,15 @@ class AgentState(BaseModel):
     @schema_ctx.setter
     def schema_ctx(self, value: SchemaContext | None) -> None:
         self.schema_context = value
+
+    @property
+    def tasks(self) -> list[Task]:
+        """Convenience view of `self.plan.tasks`."""
+        return self.plan.tasks if self.plan is not None else []
+
+    @tasks.setter
+    def tasks(self, value: list[Task]) -> None:
+        if self.plan is not None:
+            self.plan.tasks = value
+        else:
+            self.plan = Plan(goal=self.question, tasks=value)
