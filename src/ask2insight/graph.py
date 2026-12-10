@@ -1,8 +1,10 @@
-"""Workflow orchestrator graph for Ask2Insight (Stage 0 -> Stage 3 + sql_only)."""
+"""Workflow orchestrator graph for Ask2Insight (Stage 0 -> Stage 7 + Tracing)."""
 
 from __future__ import annotations
 
 import hashlib
+import time
+from pathlib import Path
 
 from ask2insight.agents.analyst import run_analyst, run_chart_only
 from ask2insight.agents.consolidator import run_consolidator
@@ -11,6 +13,7 @@ from ask2insight.agents.responder import run_responder
 from ask2insight.agents.router import run_router
 from ask2insight.agents.schema_grounding import run_schema_grounding
 from ask2insight.agents.task_executor import run_task_executor
+from ask2insight.agents.verifier import run_verifier
 from ask2insight.budget import BudgetController
 from ask2insight.config import AppConfig
 from ask2insight.llm.base import LLMClient
@@ -21,6 +24,7 @@ from ask2insight.tools.base import ToolError
 from ask2insight.tools.sql_exec import execute_sql
 from ask2insight.tools.sql_generate import generate_sql
 from ask2insight.tools.sql_validate import validate_sql
+from ask2insight.tracing import Tracer
 
 
 def _format_tool_error(error: ToolError | None, fallback: str) -> str:
@@ -31,8 +35,12 @@ def _format_tool_error(error: ToolError | None, fallback: str) -> str:
     return error.message
 
 
+def _total_tokens(budget: BudgetController) -> int:
+    return budget.state.prompt_tokens + budget.state.completion_tokens
+
+
 class Ask2InsightGraph:
-    """Main orchestrator wiring Router, Schema Grounding, Planner, Executor, and Responder."""
+    """Main orchestrator wiring Stage 0 -> Stage 7, outer verification loop, and JSONL tracing."""
 
     def __init__(
         self,
@@ -44,11 +52,21 @@ class Ask2InsightGraph:
         self.llm_client = llm_client
         self.arctic_client = arctic_client or ArcticClient(self.config.arctic)
 
-    def run(self, state: AgentState) -> AgentState:
-        """Execute Stage 0 -> Stage 1 -> Stage 2 -> Stage 3 state machine."""
+    def run(
+        self,
+        state: AgentState,
+        tracer: Tracer | None = None,
+    ) -> AgentState:
+        """Execute the full Stage 0 -> Stage 7 state machine with outer-loop verification."""
         budget = BudgetController(limits=self.config.limits, state=state.budget)
+        active_tracer = tracer or Tracer(
+            session_id=state.session_id or "default",
+            traces_dir=Path(self.config.data_dir) / "traces",
+        )
 
         # Stage 0: Router
+        t0 = time.perf_counter()
+        tok0 = _total_tokens(budget)
         if state.route_decision is None:
             if self.llm_client is not None:
                 state = run_router(state, self.llm_client, budget)
@@ -58,82 +76,251 @@ class Ask2InsightGraph:
                     complexity=2,
                     reason="no_llm_client_fallback",
                 )
-
         route = state.route_decision.route
+        active_tracer.log(
+            node="router",
+            route=route,
+            input_summary=state.question[:120],
+            output_summary=f"route={route}, complexity={state.route_decision.complexity}",
+            decision_reason=state.route_decision.reason,
+            tokens=_total_tokens(budget) - tok0,
+            latency_ms=(time.perf_counter() - t0) * 1000,
+        )
 
         if route == "clarify":
+            t0 = time.perf_counter()
             clarify_q = (
                 state.route_decision.clarify_question
                 or "Bạn có thể làm rõ thêm yêu cầu cần phân tích không?"
             )
             ask_user(clarify_q, state=state)
+            active_tracer.log(
+                node="responder",
+                route=route,
+                output_summary=clarify_q[:120],
+                decision_reason="clarify_question",
+                latency_ms=(time.perf_counter() - t0) * 1000,
+            )
             return state
 
         if route == "out_of_scope":
-            return run_responder(state, self.config)
+            t0 = time.perf_counter()
+            state = run_responder(state, self.config)
+            active_tracer.log(
+                node="responder",
+                route=route,
+                decision_reason="out_of_scope",
+                latency_ms=(time.perf_counter() - t0) * 1000,
+            )
+            return state
 
         if route == "sql_only":
-            return self.run_sql_only(state)
+            t0 = time.perf_counter()
+            state = self.run_sql_only(state)
+            active_tracer.log(
+                node="sql_only_pipeline",
+                route=route,
+                output_summary=f"evidences={len(state.evidences)}",
+                decision_reason=state.stop_reason or "ok",
+                latency_ms=(time.perf_counter() - t0) * 1000,
+            )
+            return state
 
         if route == "chart_only" and state.evidences:
+            t0 = time.perf_counter()
+            tok0 = _total_tokens(budget)
             if self.llm_client is not None:
                 state = run_chart_only(state, self.llm_client, budget)
-            return run_responder(state, self.config)
+            active_tracer.log(
+                node="analyst_chart_only",
+                route=route,
+                output_summary=f"charts={len(state.charts)}",
+                tokens=_total_tokens(budget) - tok0,
+                latency_ms=(time.perf_counter() - t0) * 1000,
+            )
+            state = run_responder(state, self.config)
+            active_tracer.log(node="responder", route=route, decision_reason="chart_only_done")
+            return state
 
         # Stage 1: Schema Grounding
+        t0 = time.perf_counter()
         if state.schema_ctx is None:
             state = run_schema_grounding(state, self.config)
+        active_tracer.log(
+            node="schema_grounding",
+            route=route,
+            output_summary=(
+                f"tables={len(state.schema_ctx.tables) if state.schema_ctx else 0}, "
+                f"profiles={len(state.schema_ctx.profiles) if state.schema_ctx else 0}"
+            ),
+            latency_ms=(time.perf_counter() - t0) * 1000,
+        )
 
-        # Stage 2 -> Stage 3: Planner <-> Task Executor with bounded replans
+        # Outer loop: Stage 2 (Planner) -> Stage 3 (Task Executor) -> Stage 4 (Consolidator)
+        #             -> Stage 5 (Analyst) -> Stage 6 (Verifier)
         replan_reason: str | None = None
+        missing_questions: list[str] | None = None
+
         while True:
-            if stop_reason := budget.check():
-                state.stop_reason = stop_reason
-                return run_responder(state, self.config)
+            # Stage 2 <-> Stage 3 inner replan loop
+            while True:
+                if stop_reason := budget.check():
+                    state.stop_reason = stop_reason
+                    return self._finalize(state, route, active_tracer)
 
-            if self.llm_client is not None:
-                state = run_planner(
-                    state,
-                    self.llm_client,
-                    budget,
-                    replan_reason=replan_reason,
+                t0 = time.perf_counter()
+                tok0 = _total_tokens(budget)
+                if self.llm_client is not None:
+                    state = run_planner(
+                        state,
+                        self.llm_client,
+                        budget,
+                        replan_reason=replan_reason,
+                        missing_questions=missing_questions,
+                    )
+                elif state.plan is None:
+                    return self._finalize(state, route, active_tracer)
+                active_tracer.log(
+                    node="planner",
+                    route=route,
+                    attempt=budget.state.replans + budget.state.outer_loops + 1,
+                    output_summary=f"tasks={len(state.tasks)}",
+                    decision_reason=replan_reason or "initial_plan",
+                    tokens=_total_tokens(budget) - tok0,
+                    latency_ms=(time.perf_counter() - t0) * 1000,
                 )
-            elif state.plan is None:
-                return run_responder(state, self.config)
+                replan_reason = None
+                missing_questions = None
 
-            if stop_reason := budget.check():
-                state.stop_reason = stop_reason
-                return run_responder(state, self.config)
+                if stop_reason := budget.check():
+                    state.stop_reason = stop_reason
+                    return self._finalize(state, route, active_tracer)
 
-            state, needs_replan = run_task_executor(
-                state=state,
-                llm=self.llm_client,
-                arctic=self.arctic_client,
-                budget=budget,
-                config=self.config,
+                t0 = time.perf_counter()
+                tok0 = _total_tokens(budget)
+                state, needs_replan = run_task_executor(
+                    state=state,
+                    llm=self.llm_client,
+                    arctic=self.arctic_client,
+                    budget=budget,
+                    config=self.config,
+                )
+                done_cnt = sum(1 for t in state.tasks if t.status == "done")
+                active_tracer.log(
+                    node="task_executor",
+                    route=route,
+                    output_summary=f"done={done_cnt}/{len(state.tasks)}",
+                    decision_reason="replan" if needs_replan else "tasks_finished",
+                    tokens=_total_tokens(budget) - tok0,
+                    latency_ms=(time.perf_counter() - t0) * 1000,
+                )
+
+                if needs_replan and budget.state.replans < self.config.limits.max_replans:
+                    budget.record_replan()
+                    replan_reason = "replan: Task executor yêu cầu lập lại kế hoạch."
+                    continue
+                break
+
+            # Stage 4: Consolidator
+            t0 = time.perf_counter()
+            state = run_consolidator(state, self.config)
+            active_tracer.log(
+                node="consolidator",
+                route=route,
+                output_summary=f"evidences={len(state.evidences)}",
+                latency_ms=(time.perf_counter() - t0) * 1000,
             )
 
-            if needs_replan and budget.state.replans < self.config.limits.max_replans:
-                budget.record_replan()
-                replan_reason = "Task executor yêu cầu lập lại kế hoạch."
-                continue
-            break
+            if not state.evidences:
+                if not state.stop_reason:
+                    state.stop_reason = "Không có kết quả truy vấn nào thành công để phân tích."
+                return self._finalize(state, route, active_tracer)
 
-        # Stage 4: Consolidator (persist task DataFrames -> Parquet Evidence Store)
-        state = run_consolidator(state, self.config)
-        if not state.evidences:
-            if not state.stop_reason:
-                state.stop_reason = "Không có kết quả truy vấn nào thành công để phân tích."
-            return run_responder(state, self.config)
+            # Stage 5: Analyst (or Chart-only)
+            if self.llm_client is not None and budget.check() is None:
+                t0 = time.perf_counter()
+                tok0 = _total_tokens(budget)
+                if route == "chart_only":
+                    state = run_chart_only(state, self.llm_client, budget)
+                    active_tracer.log(
+                        node="analyst_chart_only",
+                        route=route,
+                        output_summary=f"charts={len(state.charts)}",
+                        tokens=_total_tokens(budget) - tok0,
+                        latency_ms=(time.perf_counter() - t0) * 1000,
+                    )
+                    break
 
-        # Stage 5: Analyst (or Chart-only if route == "chart_only")
-        if self.llm_client is not None and budget.check() is None:
-            if route == "chart_only":
-                state = run_chart_only(state, self.llm_client, budget)
-            else:
                 state = run_analyst(state, self.llm_client, budget, self.config)
+                active_tracer.log(
+                    node="analyst",
+                    route=route,
+                    attempt=budget.state.outer_loops + 1,
+                    output_summary=(
+                        f"charts={len(state.charts)}, "
+                        f"has_insight={state.insight is not None}"
+                    ),
+                    tokens=_total_tokens(budget) - tok0,
+                    latency_ms=(time.perf_counter() - t0) * 1000,
+                )
+            else:
+                break
 
-        return run_responder(state, self.config)
+            # Stage 6: Verifier + Outer Loop
+            t0 = time.perf_counter()
+            tok0 = _total_tokens(budget)
+            state = run_verifier(state, self.llm_client, budget)
+            v = state.verifier
+            ver_passed = bool(
+                v is not None and v.grounding_ok and v.sufficient and v.interpretation_ok
+            )
+            active_tracer.log(
+                node="verifier",
+                route=route,
+                attempt=budget.state.outer_loops + 1,
+                output_summary=(
+                    f"grounding_ok={v.grounding_ok if v else False}, "
+                    f"sufficient={v.sufficient if v else False}, "
+                    f"interpretation_ok={v.interpretation_ok if v else False}"
+                ),
+                decision_reason="passed" if ver_passed else "outer_loop_retry",
+                tokens=_total_tokens(budget) - tok0,
+                latency_ms=(time.perf_counter() - t0) * 1000,
+            )
+
+            if ver_passed:
+                break
+
+            if budget.state.outer_loops >= self.config.limits.max_outer_loops:
+                break
+
+            if stop_reason := budget.check():
+                state.stop_reason = stop_reason
+                break
+
+            budget.record_outer_loop()
+            if v and v.missing_questions:
+                missing_questions = list(v.missing_questions)
+            elif v and v.ungrounded:
+                missing_questions = [f"Kiểm chứng lại các số liệu chưa khớp: {v.ungrounded}"]
+            else:
+                missing_questions = [state.question]
+            replan_reason = "outer_loop: Verifier yêu cầu bổ sung hoặc kiểm chứng lại."
+            state.insight = None
+
+        return self._finalize(state, route, active_tracer)
+
+    def _finalize(self, state: AgentState, route: str, tracer: Tracer) -> AgentState:
+        t0 = time.perf_counter()
+        state = run_responder(state, self.config)
+        tracer.log(
+            node="responder",
+            route=route,
+            output_summary=f"limitations={len(state.final_response.limitations) if state.final_response else 0}",
+            decision_reason=state.stop_reason or "completed",
+            latency_ms=(time.perf_counter() - t0) * 1000,
+        )
+        return state
 
     def run_sql_only(self, state: AgentState) -> AgentState:
         """Execute the `sql_only` pipeline with bounded self-repair retries."""

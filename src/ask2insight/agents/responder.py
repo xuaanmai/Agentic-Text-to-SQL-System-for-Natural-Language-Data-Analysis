@@ -1,4 +1,4 @@
-"""Responder agent (v1): package execution results into FinalResponse."""
+"""Stage 7 Responder agent packaging all 5 routes into FinalResponse."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ def _extract_preview_rows(ev: Evidence, max_rows: int = 5) -> list[dict[str, Any
     return []
 
 
-def _rows_to_markdown_table(rows: list[dict[str, Any]], max_rows: int = 5) -> str:
+def _rows_to_markdown_table(rows: list[dict[str, Any]], max_rows: int = 10) -> str:
     if not rows:
         return "_Không có dữ liệu trả về._"
 
@@ -38,8 +38,16 @@ def _rows_to_markdown_table(rows: list[dict[str, Any]], max_rows: int = 5) -> st
     return "\n".join([header, separator, *body_lines])
 
 
+def _append_limitations_section(markdown: str, limitations: list[str]) -> str:
+    if not limitations:
+        return markdown
+    unique_items = list(dict.fromkeys(limitations))
+    lim_block = "**Giới hạn:**\n" + "\n".join(f"- {item}" for item in unique_items)
+    return f"{markdown}\n\n{lim_block}" if markdown else lim_block
+
+
 def run_responder(state: AgentState, config: AppConfig | None = None) -> AgentState:
-    """Package `AgentState` into `FinalResponse` (v1 supports `sql_only` route)."""
+    """Package `AgentState` into `FinalResponse` across all 5 routes."""
     cfg = config or AppConfig()
     preview_limit = cfg.limits.sql_only_preview_rows
     markdown_limit = cfg.limits.markdown_preview_rows
@@ -69,6 +77,11 @@ def run_responder(state: AgentState, config: AppConfig | None = None) -> AgentSt
     if state.stop_reason:
         limitations.append(f"Dừng sớm: {state.stop_reason}")
 
+    if state.verifier is not None and not state.verifier.grounding_ok and state.verifier.ungrounded:
+        limitations.append(
+            f"Một số giá trị chưa đối chiếu được trực tiếp với Evidence: {state.verifier.ungrounded}"
+        )
+
     if route == "clarify":
         clarify_q = (
             state.route_decision.clarify_question
@@ -77,9 +90,9 @@ def run_responder(state: AgentState, config: AppConfig | None = None) -> AgentSt
         )
         state.final_response = FinalResponse(
             route="clarify",
-            answer_markdown=clarify_q,
+            answer_markdown=_append_limitations_section(clarify_q, limitations),
             clarify_question=clarify_q,
-            limitations=limitations,
+            limitations=list(dict.fromkeys(limitations)),
         )
         return state
 
@@ -91,8 +104,8 @@ def run_responder(state: AgentState, config: AppConfig | None = None) -> AgentSt
         )
         state.final_response = FinalResponse(
             route="out_of_scope",
-            answer_markdown=reason,
-            limitations=limitations,
+            answer_markdown=_append_limitations_section(reason, limitations),
+            limitations=list(dict.fromkeys(limitations)),
         )
         return state
 
@@ -133,6 +146,9 @@ def run_responder(state: AgentState, config: AppConfig | None = None) -> AgentSt
     else:
         answer_markdown = "Đã hoàn tất xử lý yêu cầu."
 
+    unique_limitations = list(dict.fromkeys(limitations))
+    answer_markdown = _append_limitations_section(answer_markdown, unique_limitations)
+
     state.final_response = FinalResponse(
         route=route,
         answer_markdown=answer_markdown,
@@ -140,6 +156,6 @@ def run_responder(state: AgentState, config: AppConfig | None = None) -> AgentSt
         charts=state.charts,
         sql_queries=sql_queries,
         tables_preview=tables_preview,
-        limitations=limitations,
+        limitations=unique_limitations,
     )
     return state

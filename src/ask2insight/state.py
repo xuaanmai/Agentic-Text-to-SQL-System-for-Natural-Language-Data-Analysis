@@ -258,3 +258,12 @@ class AgentState(BaseModel):
     def evidence(self) -> dict[str, Evidence]:
         """Alias for `evidences`."""
         return self.evidences
+
+    @property
+    def verifier(self) -> VerifierReport | None:
+        """Alias for `verifier_report`."""
+        return self.verifier_report
+
+    @verifier.setter
+    def verifier(self, value: VerifierReport | None) -> None:
+        self.verifier_report = value
