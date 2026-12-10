@@ -69,6 +69,33 @@ def run_responder(state: AgentState, config: AppConfig | None = None) -> AgentSt
     if state.stop_reason:
         limitations.append(f"Dừng sớm: {state.stop_reason}")
 
+    if route == "clarify":
+        clarify_q = (
+            state.route_decision.clarify_question
+            if state.route_decision and state.route_decision.clarify_question
+            else "Bạn có thể làm rõ thêm yêu cầu cần phân tích không?"
+        )
+        state.final_response = FinalResponse(
+            route="clarify",
+            answer_markdown=clarify_q,
+            clarify_question=clarify_q,
+            limitations=limitations,
+        )
+        return state
+
+    if route == "out_of_scope":
+        reason = (
+            state.route_decision.reason
+            if state.route_decision and state.route_decision.reason
+            else "Yêu cầu nằm ngoài phạm vi phân tích dữ liệu chỉ đọc."
+        )
+        state.final_response = FinalResponse(
+            route="out_of_scope",
+            answer_markdown=reason,
+            limitations=limitations,
+        )
+        return state
+
     if route == "sql_only":
         md_parts: list[str] = []
         if state.evidences:
