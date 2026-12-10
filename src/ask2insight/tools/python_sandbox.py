@@ -85,17 +85,18 @@ def _build_runner_script(paths_json_name: str, output_json_name: str, user_code:
 import socket
 import pandas as pd
 
-
-def _blocked_socket(*args, **kwargs):
-    raise RuntimeError("Network access is disabled inside Python sandbox.")
-
-
-socket.socket = _blocked_socket
-
 with open({paths_json_name!r}, "r", encoding="utf-8") as _f:
     _evidence_map = json.load(_f)
 
 dfs = {{eid: pd.read_parquet(path) for eid, path in _evidence_map.items()}}
+
+
+class _BlockedSocket:
+    def __init__(self, *args, **kwargs):
+        raise RuntimeError("Network access is disabled inside Python sandbox.")
+
+
+socket.socket = _BlockedSocket
 result = None
 
 # --- USER ANALYST CODE START ---
