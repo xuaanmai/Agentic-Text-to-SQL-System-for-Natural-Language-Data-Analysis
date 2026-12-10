@@ -223,6 +223,7 @@ class AgentState(BaseModel):
     schema_context: SchemaContext | None = None
     plan: Plan | None = None
     evidences: dict[str, Evidence] = Field(default_factory=dict)
+    python_outputs: dict[str, Any] = Field(default_factory=dict)
     insight: Insight | None = None
     charts: list[ChartArtifact] = Field(default_factory=list)
     verifier_report: VerifierReport | None = None
@@ -252,3 +253,8 @@ class AgentState(BaseModel):
             self.plan.tasks = value
         else:
             self.plan = Plan(goal=self.question, tasks=value)
+
+    @property
+    def evidence(self) -> dict[str, Evidence]:
+        """Alias for `evidences`."""
+        return self.evidences
