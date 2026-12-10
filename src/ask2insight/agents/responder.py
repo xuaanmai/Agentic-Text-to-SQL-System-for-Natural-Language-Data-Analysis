@@ -12,7 +12,7 @@ from ask2insight.state import AgentState, Evidence, FinalResponse
 
 
 def _extract_preview_rows(ev: Evidence, max_rows: int = 5) -> list[dict[str, Any]]:
-    preview = ev.summary.get("preview_rows") or ev.summary.get("rows")
+    preview = ev.summary.get("preview_rows") or ev.summary.get("rows") or ev.summary.get("head")
     if isinstance(preview, list):
         return list(preview[:max_rows])
 
@@ -108,12 +108,36 @@ def run_responder(state: AgentState, config: AppConfig | None = None) -> AgentSt
         else:
             md_parts.append("Không có kết quả truy vấn nào được thực thi thành công.")
         answer_markdown = "\n\n".join(md_parts)
+    elif route == "chart_only":
+        if state.charts:
+            titles = "\n".join(f"- {c.title or c.chart_id}" for c in state.charts)
+            answer_markdown = f"**Đã tạo {len(state.charts)} biểu đồ:**\n{titles}"
+        else:
+            answer_markdown = "Không tạo được biểu đồ từ dữ liệu hiện có."
+    elif state.insight is not None:
+        ins = state.insight
+        parts = [f"### {ins.headline}"]
+        if ins.findings:
+            parts.append("\n".join(f"- {f.text}" for f in ins.findings))
+        if ins.anomalies:
+            parts.append("**Điểm bất thường:**\n" + "\n".join(f"- {a}" for a in ins.anomalies))
+        if ins.hypotheses:
+            parts.append("**Giả thuyết:**\n" + "\n".join(f"- {h}" for h in ins.hypotheses))
+        if ins.recommendations:
+            parts.append(
+                "**Khuyến nghị:**\n" + "\n".join(f"- {r}" for r in ins.recommendations)
+            )
+        if ins.limitations:
+            limitations.extend(ins.limitations)
+        answer_markdown = "\n\n".join(parts)
     else:
         answer_markdown = "Đã hoàn tất xử lý yêu cầu."
 
     state.final_response = FinalResponse(
         route=route,
         answer_markdown=answer_markdown,
+        insight=state.insight,
+        charts=state.charts,
         sql_queries=sql_queries,
         tables_preview=tables_preview,
         limitations=limitations,

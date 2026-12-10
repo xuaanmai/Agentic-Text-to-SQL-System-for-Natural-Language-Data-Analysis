@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 
+from ask2insight.agents.analyst import run_analyst, run_chart_only
+from ask2insight.agents.consolidator import run_consolidator
 from ask2insight.agents.planner import run_planner
 from ask2insight.agents.responder import run_responder
 from ask2insight.agents.router import run_router
@@ -74,6 +76,8 @@ class Ask2InsightGraph:
             return self.run_sql_only(state)
 
         if route == "chart_only" and state.evidences:
+            if self.llm_client is not None:
+                state = run_chart_only(state, self.llm_client, budget)
             return run_responder(state, self.config)
 
         # Stage 1: Schema Grounding
@@ -115,25 +119,19 @@ class Ask2InsightGraph:
                 continue
             break
 
-        # Materialize temporary DataFrames into Evidence summaries until Stage 4 Consolidator
-        preview_limit = self.config.limits.sql_only_preview_rows
-        for task in state.tasks:
-            if task.status == "done" and task.id in state._raw_results:
-                df = state._raw_results[task.id]
-                ev_id = task.evidence_id or f"ev_{task.id}"
-                task.evidence_id = ev_id
-                if ev_id not in state.evidences:
-                    state.evidences[ev_id] = Evidence(
-                        id=ev_id,
-                        task_id=task.id,
-                        sql=task.sql,
-                        n_rows=len(df),
-                        columns=[str(c) for c in df.columns],
-                        summary={
-                            "preview_rows": df.head(preview_limit).to_dict(orient="records"),
-                            "attempts": task.attempts,
-                        },
-                    )
+        # Stage 4: Consolidator (persist task DataFrames -> Parquet Evidence Store)
+        state = run_consolidator(state, self.config)
+        if not state.evidences:
+            if not state.stop_reason:
+                state.stop_reason = "Không có kết quả truy vấn nào thành công để phân tích."
+            return run_responder(state, self.config)
+
+        # Stage 5: Analyst (or Chart-only if route == "chart_only")
+        if self.llm_client is not None and budget.check() is None:
+            if route == "chart_only":
+                state = run_chart_only(state, self.llm_client, budget)
+            else:
+                state = run_analyst(state, self.llm_client, budget, self.config)
 
         return run_responder(state, self.config)
 
