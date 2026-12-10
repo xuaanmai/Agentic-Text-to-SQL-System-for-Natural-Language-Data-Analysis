@@ -8,6 +8,7 @@ import re
 from pydantic import ValidationError, model_validator
 
 from ask2insight.budget import BudgetController
+from ask2insight.guardrails.prompt_safety import wrap_untrusted_data
 from ask2insight.llm.base import LLMClient, LLMMessage
 from ask2insight.prompts.loader import load_prompt, render_prompt
 from ask2insight.state import AgentState, Plan, Task
@@ -177,7 +178,10 @@ def run_planner(
         else "Chưa có thông tin DDL."
     )
     profiles = (
-        _format_profiles(state.schema_ctx, question=state.question)
+        wrap_untrusted_data(
+            "column_profiles",
+            _format_profiles(state.schema_ctx, question=state.question),
+        )
         if state.schema_ctx
         else "None"
     )

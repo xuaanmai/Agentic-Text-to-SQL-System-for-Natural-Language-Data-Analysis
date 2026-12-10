@@ -21,7 +21,7 @@ def run_schema_grounding(
     config: AppConfig | None = None,
 ) -> AgentState:
     """Inspect schema from DuckDB and profile representative columns per table."""
-    _ = config
+    cfg = config or AppConfig()
     schema = get_schema(state.db_path, dataset_id=state.dataset_id)
 
     profiles: list[ColumnProfile] = []
@@ -40,6 +40,8 @@ def run_schema_grounding(
                     table=table.name,
                     column=col.name,
                     top_n=20,
+                    pii_patterns=cfg.guardrails.pii_column_patterns,
+                    enable_pii_masking=cfg.guardrails.enable_pii_masking,
                 )
             )
 

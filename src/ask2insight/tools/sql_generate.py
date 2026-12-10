@@ -12,6 +12,7 @@ from typing import Any
 import httpx
 import pandas as pd
 
+from ask2insight.guardrails.prompt_safety import wrap_untrusted_data
 from ask2insight.models.sql_generation import ArcticClient, SQLCandidate
 from ask2insight.prompts.loader import load_prompt, render_prompt
 from ask2insight.state import SchemaContext
@@ -106,8 +107,9 @@ def _build_sql_prompt_and_system(
     max_profile_chars: int = 6000,
 ) -> tuple[str | None, str]:
     ddl = "\n".join(t.ddl for t in schema_ctx.tables) or "None"
-    profiles_text = _format_profiles(
-        schema_ctx, question=question, max_chars=max_profile_chars
+    profiles_text = wrap_untrusted_data(
+        "column_profiles",
+        _format_profiles(schema_ctx, question=question, max_chars=max_profile_chars),
     )
     errors_text = "\n".join(f"- {err}" for err in previous_errors) if previous_errors else "None"
     prev_sql_text = previous_sql or "None"

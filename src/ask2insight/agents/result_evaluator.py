@@ -13,6 +13,7 @@ from sqlglot import exp
 from sqlglot.errors import ParseError, TokenError
 
 from ask2insight.budget import BudgetController
+from ask2insight.guardrails.prompt_safety import wrap_untrusted_data
 from ask2insight.llm.base import LLMClient, LLMMessage
 from ask2insight.prompts.loader import render_prompt
 from ask2insight.state import SchemaContext, Task
@@ -188,7 +189,10 @@ class ResultEvaluator:
     def _evaluate_with_llm(self, task: Task, df: pd.DataFrame, sql: str) -> EvaluationDecision:
         assert self.llm is not None
         preview_rows = df.head(10).to_dict(orient="records") if not df.empty else []
-        summary_text = json.dumps(preview_rows, ensure_ascii=False, default=str)
+        summary_text = wrap_untrusted_data(
+            "sql_result_preview",
+            json.dumps(preview_rows, ensure_ascii=False, default=str),
+        )
         prompt = render_prompt(
             "result_evaluator",
             task_question=task.question,

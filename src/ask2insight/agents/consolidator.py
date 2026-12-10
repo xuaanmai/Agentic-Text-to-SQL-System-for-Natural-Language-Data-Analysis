@@ -11,6 +11,7 @@ from typing import Any
 import pandas as pd
 
 from ask2insight.config import AppConfig
+from ask2insight.guardrails.pii import mask_dataframe_records, mask_pii_value
 from ask2insight.state import AgentState, Evidence
 
 
@@ -31,9 +32,15 @@ def _to_json_safe(value: Any) -> Any:
     return value
 
 
-def _compute_summary(df: pd.DataFrame, max_rows_to_llm: int) -> dict[str, Any]:
+def _compute_summary(
+    df: pd.DataFrame,
+    max_rows_to_llm: int,
+    pii_patterns: list[str] | None = None,
+    enable_pii_masking: bool = True,
+) -> dict[str, Any]:
     raw_head = df.head(max_rows_to_llm).to_dict(orient="records")
     head = [{str(k): _to_json_safe(v) for k, v in row.items()} for row in raw_head]
+    head = mask_dataframe_records(head, patterns=pii_patterns, enabled=enable_pii_masking)
 
     numeric_stats: dict[str, dict[str, float]] = {}
     for col in df.select_dtypes(include="number").columns:
@@ -55,7 +62,15 @@ def _compute_summary(df: pd.DataFrame, max_rows_to_llm: int) -> dict[str, Any]:
         vc = df[col].dropna().astype(str).value_counts().head(10)
         if not vc.empty:
             categorical_top[str(col)] = [
-                {"value": str(k), "count": int(v)}
+                {
+                    "value": mask_pii_value(
+                        str(col),
+                        str(k),
+                        patterns=pii_patterns,
+                        enabled=enable_pii_masking,
+                    ),
+                    "count": int(v),
+                }
                 for k, v in vc.items()
             ]
 
@@ -101,7 +116,12 @@ def run_consolidator(
         parquet_path = evidence_dir / f"{eid}.parquet"
         df.to_parquet(parquet_path, index=False)
 
-        summary = _compute_summary(df, max_rows_to_llm=cfg.limits.max_rows_to_llm)
+        summary = _compute_summary(
+            df,
+            max_rows_to_llm=cfg.limits.max_rows_to_llm,
+            pii_patterns=cfg.guardrails.pii_column_patterns,
+            enable_pii_masking=cfg.guardrails.enable_pii_masking,
+        )
         evidence = Evidence(
             id=eid,
             task_id=task.id,

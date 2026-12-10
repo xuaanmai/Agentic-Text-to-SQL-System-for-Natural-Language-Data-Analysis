@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import date, datetime, time
 from decimal import Decimal
 from pathlib import Path
@@ -10,6 +11,7 @@ from typing import Any
 import duckdb
 
 from ask2insight.exceptions import Ask2InsightError, DatasetNotFoundError
+from ask2insight.guardrails.pii import mask_pii_value
 from ask2insight.state import ColumnProfile, SchemaContext
 from ask2insight.tools.base import BaseTool, ToolResult
 
@@ -57,6 +59,8 @@ def profile_column(
     table: str,
     column: str,
     top_n: int = 10,
+    pii_patterns: Sequence[str] | None = None,
+    enable_pii_masking: bool = True,
 ) -> ColumnProfile:
     """Compute distinct count, null rate, top-N values, and min/max for a validated column."""
     table_info = next((t for t in schema.tables if t.name == table), None)
@@ -94,7 +98,15 @@ def profile_column(
             [top_n],
         ).fetchall()
         top_values = [
-            {"value": _to_json_safe(r[0]), "count": int(r[1])}
+            {
+                "value": mask_pii_value(
+                    column,
+                    _to_json_safe(r[0]),
+                    patterns=pii_patterns,
+                    enabled=enable_pii_masking,
+                ),
+                "count": int(r[1]),
+            }
             for r in top_rows
         ]
 
@@ -105,8 +117,18 @@ def profile_column(
                 f'SELECT MIN("{column}"), MAX("{column}") FROM "{table}"'
             ).fetchone()
             if mm_row:
-                min_val = _to_json_safe(mm_row[0])
-                max_val = _to_json_safe(mm_row[1])
+                min_val = mask_pii_value(
+                    column,
+                    _to_json_safe(mm_row[0]),
+                    patterns=pii_patterns,
+                    enabled=enable_pii_masking,
+                )
+                max_val = mask_pii_value(
+                    column,
+                    _to_json_safe(mm_row[1]),
+                    patterns=pii_patterns,
+                    enabled=enable_pii_masking,
+                )
 
     return ColumnProfile(
         table=table,

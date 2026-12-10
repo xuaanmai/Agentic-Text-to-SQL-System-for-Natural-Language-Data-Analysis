@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from ask2insight.budget import BudgetController
 from ask2insight.config import AppConfig
+from ask2insight.guardrails.prompt_safety import wrap_untrusted_data
 from ask2insight.llm.base import LLMClient, LLMMessage
 from ask2insight.prompts.loader import render_prompt
 from ask2insight.state import AgentState, Insight
@@ -38,7 +39,10 @@ def _format_evidences_summary(state: AgentState) -> str:
             "columns": ev.columns,
             "summary": ev.summary,
         }
-    return json.dumps(payload, ensure_ascii=False, default=str)
+    return wrap_untrusted_data(
+        "evidences_summary",
+        json.dumps(payload, ensure_ascii=False, default=str),
+    )
 
 
 def _get_evidence_paths(state: AgentState) -> dict[str, Path]:
@@ -258,7 +262,10 @@ def run_analyst(
         ]
         failed_text = "\n".join(failed_lines) if failed_lines else "Không có."
         python_text = (
-            json.dumps(state.python_outputs, ensure_ascii=False, default=str)
+            wrap_untrusted_data(
+                "python_outputs",
+                json.dumps(state.python_outputs, ensure_ascii=False, default=str),
+            )
             if state.python_outputs
             else "Không có."
         )

@@ -11,6 +11,7 @@ import pandas as pd
 from ask2insight.agents.result_evaluator import ResultEvaluator
 from ask2insight.budget import BudgetController
 from ask2insight.config import AppConfig
+from ask2insight.guardrails.prompt_safety import wrap_untrusted_data
 from ask2insight.llm.base import LLMClient
 from ask2insight.models.sql_generation import ArcticClient
 from ask2insight.prompts.loader import load_prompt, render_prompt
@@ -69,10 +70,13 @@ def _generate_repair_sql(
     schema_ctx: SchemaContext,
 ) -> tuple[bool, str]:
     ddl = "\n".join(t.ddl for t in schema_ctx.tables) or "None"
-    profiles = _format_profiles(
-        schema_ctx,
-        question=question,
-        max_chars=arctic.config.max_profile_chars,
+    profiles = wrap_untrusted_data(
+        "column_profiles",
+        _format_profiles(
+            schema_ctx,
+            question=question,
+            max_chars=arctic.config.max_profile_chars,
+        ),
     )
     meta, _ = load_prompt("repair")
     system_prompt = meta.get("system_prompt")
