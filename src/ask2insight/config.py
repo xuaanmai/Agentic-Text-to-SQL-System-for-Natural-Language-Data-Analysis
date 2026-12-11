@@ -15,6 +15,7 @@ class LLMConfig(BaseModel):
 
     provider: str = "openai"
     model: str = "gpt-4o-mini"
+    base_url: str | None = None
     temperature: float = 0.0
     max_tokens: int = 4096
 
@@ -95,6 +96,8 @@ def load_config(yaml_path: str | Path = "configs/default.yaml") -> AppConfig:
         llm_section["provider"] = llm_provider
     if llm_model := os.getenv("LLM_MODEL"):
         llm_section["model"] = llm_model
+    if llm_base_url := os.getenv("LLM_BASE_URL"):
+        llm_section["base_url"] = llm_base_url
     if arctic_backend := (os.getenv("SQL_GENERATE_MODEL_BACKEND") or os.getenv("ARCTIC_BACKEND")):
         arctic_section["backend"] = arctic_backend
     if arctic_base_url := (

@@ -10,11 +10,16 @@ from ask2insight.state import Plan, Task
 
 
 def test_load_config_reads_default_yaml(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("ask2insight.config.load_dotenv", lambda *a, **kw: False)
     for env_var in (
         "LLM_PROVIDER",
         "LLM_MODEL",
+        "LLM_BASE_URL",
         "ARCTIC_BACKEND",
         "ARCTIC_BASE_URL",
+        "SQL_GENERATE_MODEL_BACKEND",
+        "SQL_GENERATE_MODEL_BASE_URL",
+        "SQL_GENERATE_MODEL_NAME",
         "DATA_DIR",
     ):
         monkeypatch.delenv(env_var, raising=False)
