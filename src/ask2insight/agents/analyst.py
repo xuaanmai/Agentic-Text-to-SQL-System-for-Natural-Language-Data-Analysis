@@ -2,20 +2,37 @@
 
 from __future__ import annotations
 
+import ast
 import json
+import re
 from pathlib import Path
 from typing import Any
 
+import httpx
+from openai import OpenAIError
 from pydantic import BaseModel, Field, ValidationError
 
 from ask2insight.budget import BudgetController
 from ask2insight.config import AppConfig
+from ask2insight.exceptions import Ask2InsightError
 from ask2insight.guardrails.prompt_safety import wrap_untrusted_data
-from ask2insight.llm.base import LLMClient, LLMMessage
+from ask2insight.llm.base import LLMClient, LLMMessage, _extract_json_block
 from ask2insight.prompts.loader import render_prompt
 from ask2insight.state import AgentState, Insight
 from ask2insight.tools.chart import ChartSpec, make_chart
 from ask2insight.tools.python_sandbox import run_python
+
+_LLM_CALL_ERRORS = (
+    Ask2InsightError,
+    OpenAIError,
+    httpx.HTTPError,
+    TimeoutError,
+    OSError,
+    ValueError,
+    RuntimeError,
+    ValidationError,
+    json.JSONDecodeError,
+)
 
 
 class _PythonCodeOutput(BaseModel):
@@ -27,10 +44,46 @@ class _ChartSpecListOutput(BaseModel):
     charts: list[ChartSpec] = Field(default_factory=list)
 
 
-def _format_evidences_summary(state: AgentState) -> str:
-    if not state.evidences:
-        return "Không có Evidence nào."
+def _load_persisted_catalog_summary(db_path: str) -> dict[str, Any] | None:
+    if not db_path:
+        return None
+    catalog_path = Path(db_path).parent / "column_catalog.json"
+    if not catalog_path.exists():
+        return None
+    try:
+        raw = json.loads(catalog_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(raw, dict) or not raw:
+        return None
 
+    compact: dict[str, Any] = {}
+    for table_name, cols in raw.items():
+        if not isinstance(cols, dict):
+            continue
+        compact_cols: dict[str, Any] = {}
+        for col_name, info in cols.items():
+            if not isinstance(info, dict):
+                continue
+            entry: dict[str, Any] = {
+                "dtype": info.get("dtype"),
+                "non_null": info.get("non_null_count"),
+                "null": info.get("null_count"),
+                "distinct": info.get("distinct_count"),
+            }
+            if info.get("meaning"):
+                entry["meaning"] = info["meaning"]
+            if info.get("numeric_stats"):
+                entry["numeric_stats"] = info["numeric_stats"]
+            elif info.get("value_counts"):
+                entry["top_values"] = info["value_counts"][:3]
+            compact_cols[col_name] = entry
+        if compact_cols:
+            compact[table_name] = compact_cols
+    return compact or None
+
+
+def _format_evidences_summary(state: AgentState) -> str:
     payload: dict[str, Any] = {}
     for eid, ev in state.evidences.items():
         payload[eid] = {
@@ -39,9 +92,31 @@ def _format_evidences_summary(state: AgentState) -> str:
             "columns": ev.columns,
             "summary": ev.summary,
         }
+    if catalog := _load_persisted_catalog_summary(state.db_path):
+        payload["dataset_column_catalog"] = catalog
+    if not payload:
+        return "Không có Evidence nào."
     return wrap_untrusted_data(
         "evidences_summary",
         json.dumps(payload, ensure_ascii=False, default=str),
+    )
+
+
+def _format_python_dfs_summary(state: AgentState) -> str:
+    """Compact schema + 3-row sample for Python code generation to keep prompts fast."""
+    if not state.evidences:
+        return "Không có Evidence nào."
+    compact: dict[str, Any] = {
+        eid: {
+            "n_rows": ev.n_rows,
+            "columns": ev.columns,
+            "sample": ev.summary.get("head", [])[:3],
+        }
+        for eid, ev in state.evidences.items()
+    }
+    return wrap_untrusted_data(
+        "python_dfs_summary",
+        json.dumps(compact, ensure_ascii=False, default=str),
     )
 
 
@@ -51,6 +126,30 @@ def _get_evidence_paths(state: AgentState) -> dict[str, Path]:
         for eid, ev in state.evidences.items()
         if ev.parquet_path and Path(ev.parquet_path).exists()
     }
+
+
+def _parse_python_code_output(content: str) -> _PythonCodeOutput:
+    """Parse `_PythonCodeOutput` from JSON or fall back to extracting a ```python``` block."""
+    json_str = _extract_json_block(content)
+    try:
+        return _PythonCodeOutput.model_validate_json(json_str)
+    except (ValidationError, json.JSONDecodeError):
+        pass
+
+    py_matches = re.findall(r"```python\s*(.*?)\s*```", content, re.DOTALL | re.IGNORECASE)
+    if not py_matches:
+        py_matches = re.findall(r"```\s*(.*?)\s*```", content, re.DOTALL)
+    for candidate in reversed(py_matches):
+        code = candidate.strip()
+        if not code:
+            continue
+        try:
+            ast.parse(code)
+            return _PythonCodeOutput(code=code, description="extracted_python_block")
+        except SyntaxError:
+            continue
+
+    raise ValueError("Không trích xuất được JSON hoặc khối mã ```python``` hợp lệ.")
 
 
 def _generate_and_run_python(
@@ -69,15 +168,27 @@ def _generate_and_run_python(
             return False, None, "Hết ngân sách thực thi."
 
         try:
-            code_out, resp = llm.complete_json(
-                messages=messages,
-                response_model=_PythonCodeOutput,
-                max_retries=1,
-            )
+            resp = llm.complete(messages)
             budget.record_llm_call(resp.prompt_tokens, resp.completion_tokens)
-        except (ValidationError, json.JSONDecodeError, ValueError) as exc:
+        except _LLM_CALL_ERRORS as exc:
             budget.record_llm_call(0, 0)
-            return False, None, f"Lỗi sinh JSON mã Python: {exc}"
+            return False, None, f"Lỗi gọi LLM sinh mã Python: {exc}"
+        try:
+            code_out = _parse_python_code_output(resp.content)
+        except ValueError as exc:
+            if attempt >= max_retries:
+                return False, None, f"Lỗi sinh mã Python: {exc}"
+            messages.append(LLMMessage(role="assistant", content=resp.content))
+            messages.append(
+                LLMMessage(
+                    role="user",
+                    content=(
+                        "Định dạng chưa hợp lệ. Hãy trả về duy nhất khối mã ```python ... ``` "
+                        "hoặc JSON {\"code\": \"...\", \"description\": \"...\"} hợp lệ."
+                    ),
+                )
+            )
+            continue
 
         code = code_out.code.strip()
         if not code:
@@ -177,7 +288,7 @@ def _generate_charts(
             max_retries=1,
         )
         budget.record_llm_call(resp.prompt_tokens, resp.completion_tokens)
-    except (ValidationError, json.JSONDecodeError, ValueError):
+    except _LLM_CALL_ERRORS:
         budget.record_llm_call(0, 0)
         return state
 
@@ -212,6 +323,7 @@ def run_analyst(
     timeout_s = cfg.guardrails.python_timeout_seconds
     evidence_paths = _get_evidence_paths(state)
     evidences_summary = _format_evidences_summary(state)
+    python_dfs_summary = _format_python_dfs_summary(state)
 
     # Step 1: Execute any pending `type == "python"` tasks from the Plan
     for task in state.tasks:
@@ -224,10 +336,14 @@ def run_analyst(
         task_prompt = (
             "Viết đoạn mã Python (chỉ dùng pandas, numpy, scipy, math, statistics) "
             "để hoàn thành task phân tích sau. Dữ liệu đã được nạp sẵn trong dict `dfs` "
-            f"với các khóa {list(evidence_paths.keys())}. Gán kết quả vào biến `result`.\n\n"
+            f"với các khóa {list(evidence_paths.keys())}. Gán kết quả cuối (dạng dict/số/list "
+            "chuẩn JSON) vào biến `result`.\n"
+            "Lưu ý an toàn pandas: KHÔNG dùng `df.apply(pd.Series.value_counts)` trên nhiều cột "
+            "khác kiểu dữ liệu; hãy duyệt từng cột bằng vòng lặp `for col in df.columns` và tách "
+            "riêng cột số với cột phân loại.\n\n"
             f"Task: {task.question}\n"
             f"Cột kỳ vọng: {task.expected_columns}\n"
-            f"Tóm tắt Evidence:\n{evidences_summary}\n\n"
+            f"Tóm tắt Evidence:\n{python_dfs_summary}\n\n"
             'Trả về JSON: {"code": "...", "description": "..."}'
         )
         ok, data, err = _generate_and_run_python(
@@ -247,16 +363,19 @@ def run_analyst(
             if err:
                 task.errors.append(err)
 
-    # Step 2: Generate derived metrics via Python sandbox (skip for simple complexity=1 queries)
+    # Step 2: Generate derived metrics via Python sandbox only if no plan Python tasks ran
+    has_plan_python = any(t.type == "python" for t in state.tasks)
     complexity = state.route_decision.complexity if state.route_decision else 2
-    if complexity >= 2 and evidence_paths and budget.check() is None:
+    if not has_plan_python and complexity >= 2 and evidence_paths and budget.check() is None:
         derived_prompt = (
             "Dựa trên câu hỏi của người dùng và các bảng Evidence đã nạp sẵn trong `dfs` "
             f"(khóa: {list(evidence_paths.keys())}), hãy viết 1 đoạn mã Python ngắn tính các "
             "chỉ số dẫn xuất hữu ích (như tỷ trọng %, tốc độ tăng trưởng, chênh lệch, trung bình) "
-            "và gán vào biến `result` (dict). Nếu không cần tính thêm gì, trả `code` là chuỗi rỗng.\n\n"
+            "và gán vào biến `result` (dict). Nếu không cần tính thêm gì, trả `code` là chuỗi rỗng.\n"
+            "Lưu ý an toàn pandas: KHÔNG dùng `df.apply(pd.Series.value_counts)` trên nhiều cột "
+            "khác kiểu dữ liệu; hãy duyệt từng cột bằng vòng lặp.\n\n"
             f"Câu hỏi: {state.question}\n"
-            f"Tóm tắt Evidence:\n{evidences_summary}\n\n"
+            f"Tóm tắt Evidence:\n{python_dfs_summary}\n\n"
             'Trả về JSON: {"code": "...", "description": "..."}'
         )
         ok, data, _ = _generate_and_run_python(
@@ -270,17 +389,8 @@ def run_analyst(
         if ok and data is not None:
             state.python_outputs["derived_metrics"] = data
 
-    # Step 3: Generate 1-2 Plotly charts only when meaningful or explicitly requested
-    if complexity >= 2 or _wants_chart(state.question):
-        state = _generate_charts(
-            state=state,
-            llm=llm,
-            budget=budget,
-            force_chart=_wants_chart(state.question),
-        )
-
-    # Step 4: Synthesize structured Insight using `analyst_insight.md`
-    if budget.check() is None:
+    # Step 3: Synthesize structured Insight first so the main answer is never lost on timeout
+    if state.evidences:
         goal = state.plan.goal if state.plan else state.question
         criteria = (
             "\n".join(f"- {c}" for c in state.plan.success_criteria)
@@ -319,7 +429,16 @@ def run_analyst(
             )
             budget.record_llm_call(resp.prompt_tokens, resp.completion_tokens)
             state.insight = insight
-        except (ValidationError, json.JSONDecodeError, ValueError):
+        except _LLM_CALL_ERRORS:
             budget.record_llm_call(0, 0)
+
+    # Step 4: Generate 1-2 Plotly charts only when meaningful or explicitly requested
+    if (complexity >= 2 or _wants_chart(state.question)) and budget.check() is None:
+        state = _generate_charts(
+            state=state,
+            llm=llm,
+            budget=budget,
+            force_chart=_wants_chart(state.question),
+        )
 
     return state

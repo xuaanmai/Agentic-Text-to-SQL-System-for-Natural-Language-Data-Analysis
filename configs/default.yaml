@@ -22,7 +22,7 @@ limits:
   max_outer_loops: 2
   max_llm_calls: 40
   max_tokens: 150000
-  max_elapsed_seconds: 120
+  max_elapsed_seconds: 240
   query_timeout_seconds: 30
   max_rows_to_llm: 50
   max_result_rows: 10000

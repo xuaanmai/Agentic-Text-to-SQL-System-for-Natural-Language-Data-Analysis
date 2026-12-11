@@ -37,6 +37,8 @@ Nhiệm vụ của bạn là phân rã câu hỏi của người dùng thành k�
    - `question`: mô tả thật cụ thể yêu cầu truy vấn/tính toán bằng tiếng Việt, nêu rõ bảng/cột gợi ý và điều kiện lọc dựa trên `Profiles` (ví dụ giá trị thực tế của thành phố, trạng thái, khoảng thời gian).
    - `expected_columns`: liệt kê danh sách tên cột kỳ vọng sẽ có trong bảng kết quả của task (viết dạng `snake_case` rõ nghĩa, ví dụ `["city", "total_revenue", "order_count"]`).
    - **Trường hợp câu hỏi khám phá tổng quan / cấu trúc / ý nghĩa các cột** (*"bộ dữ liệu này về cái gì?"*, *"ý nghĩa các cột"*): tạo 1–2 task `"sql"` truy vấn trực tiếp trên bảng thực tế trong `DDL` (ví dụ lấy 10 dòng mẫu `SELECT * FROM "<bảng>" LIMIT 10` và đếm tổng số dòng `SELECT COUNT(*) AS total_rows FROM "<bảng>"`). Với task lấy mẫu `SELECT *`, đặt `expected_columns: []` (tuyệt đối không dùng lệnh `DESCRIBE`/`SHOW` hay bịa tên cột giả như `"meaning"` không tồn tại trong bảng).
+   - **Trường hợp câu hỏi tìm yếu tố ảnh hưởng / tương quan với một biến mục tiêu `Y`** (*"yếu tố nào ảnh hưởng nhất đến..."*):
+     - Không chỉ đếm tần suất thô trên riêng nhóm `Y = True`; hãy tạo các task `"sql"` tính **tỷ lệ `Y = True` (hoặc giá trị trung bình của `Y`) theo từng phân nhóm cụ thể** của các cột ứng viên (phải `SELECT` cả tên cột phân nhóm, tổng số mẫu và tỷ lệ `Y`), hoặc lấy bảng dữ liệu cho 1 task `"python"` so sánh độ chênh lệch/tương quan giữa các yếu tố trên toàn bộ tập dữ liệu.
 4. **Tiêu chí hoàn thành (`success_criteria` & `needs_insight`)**:
    - `goal`: mục tiêu phân tích tổng thể bằng tiếng Việt.
    - `success_criteria`: danh sách các điều kiện cụ thể cần thỏa mãn để coi là đã trả lời trọn vẹn câu hỏi người dùng.
