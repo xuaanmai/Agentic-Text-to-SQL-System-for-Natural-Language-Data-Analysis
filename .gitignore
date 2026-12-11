@@ -6,6 +6,8 @@ __pycache__/
 *.egg-info/
 dist/
 build/
+ui/frontend/node_modules/
+ui/frontend/dist/
 
 data/datasets/*
 data/evidence/*

@@ -9,6 +9,7 @@ from typing import Annotated, Any
 from uuid import uuid4
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from ask2insight.config import AppConfig, load_config
@@ -39,20 +40,31 @@ class ClarifyRequest(BaseModel):
     dataset_id: str | None = None
 
 
-def _build_default_llm(cfg: AppConfig) -> LLMClient | None:
+def _build_default_llm(
+    cfg: AppConfig,
+    api_key_override: str | None = None,
+) -> LLMClient | None:
     provider = cfg.llm.provider.lower().strip()
-    if provider == "anthropic" and os.getenv("ANTHROPIC_API_KEY"):
-        return AnthropicClient(
-            model=cfg.llm.model,
-            temperature=cfg.llm.temperature,
-            max_tokens=cfg.llm.max_tokens,
-        )
-    if provider == "openai" and os.getenv("OPENAI_API_KEY"):
-        return OpenAIClient(
-            model=cfg.llm.model,
-            temperature=cfg.llm.temperature,
-            max_tokens=cfg.llm.max_tokens,
-        )
+    if provider == "anthropic":
+        api_key = api_key_override or os.getenv("ANTHROPIC_API_KEY")
+        if api_key or cfg.llm.base_url:
+            return AnthropicClient(
+                model=cfg.llm.model,
+                api_key=api_key,
+                base_url=cfg.llm.base_url,
+                temperature=cfg.llm.temperature,
+                max_tokens=cfg.llm.max_tokens,
+            )
+    if provider in ("openai", "ollama", "vllm", "openai_compatible"):
+        api_key = api_key_override or os.getenv("OPENAI_API_KEY") or os.getenv("LLM_API_KEY")
+        if api_key or cfg.llm.base_url:
+            return OpenAIClient(
+                model=cfg.llm.model,
+                api_key=api_key or "local",
+                base_url=cfg.llm.base_url,
+                temperature=cfg.llm.temperature,
+                max_tokens=cfg.llm.max_tokens,
+            )
     return None
 
 
@@ -73,6 +85,13 @@ def create_app(
     )
 
     api = FastAPI(title="Ask2Insight API", version="0.1.0")
+    api.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
     api.state.config = cfg
     api.state.registry = active_registry
     api.state.session_store = active_sessions
@@ -167,6 +186,7 @@ def create_app(
             dataset_id=req.dataset_id,
             db_path=str(db_path),
             question=req.question,
+            is_clarify_reply=False,
         )
         try:
             out_state = active_graph.run(state)
@@ -198,6 +218,7 @@ def create_app(
             dataset_id=dataset_id,
             db_path=str(db_path),
             question=req.answer,
+            is_clarify_reply=True,
         )
         out_state = active_graph.run(state)
         active_sessions.save_turn(session_id=req.session_id, state=out_state)

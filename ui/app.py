@@ -21,7 +21,7 @@ from components.insight_view import render_insight_view
 from components.sql_trace_view import render_sql_trace_view
 
 from ask2insight.api import _build_default_llm
-from ask2insight.config import AppConfig, ArcticConfig, load_config
+from ask2insight.config import AppConfig, ArcticConfig, LLMConfig, load_config
 from ask2insight.graph import Ask2InsightGraph
 from ask2insight.ingestion.dataset_registry import DatasetRegistry
 from ask2insight.memory.session import SessionStore
@@ -91,6 +91,19 @@ def main() -> None:
 
         st.divider()
         st.header("3. Cấu hình Model")
+        st.caption("LLM Suy luận (Router / Planner / Analyst / Verifier)")
+        llm_providers = ["openai", "anthropic", "ollama", "openai_compatible"]
+        llm_default_idx = (
+            llm_providers.index(cfg.llm.provider)
+            if cfg.llm.provider in llm_providers
+            else 0
+        )
+        llm_provider = st.selectbox("LLM Provider", options=llm_providers, index=llm_default_idx)
+        llm_model = st.text_input("LLM Model", value=cfg.llm.model)
+        llm_base_url = st.text_input("LLM Base URL (tùy chọn)", value=cfg.llm.base_url or "")
+        llm_api_key = st.text_input("LLM API Key (ghi đè .env)", value="", type="password")
+
+        st.caption("Model Sinh SQL (Arctic)")
         backend_options = ["vllm", "mock", "huggingface"]
         default_idx = (
             backend_options.index(cfg.arctic.backend)
@@ -155,9 +168,22 @@ def main() -> None:
         temperature=cfg.arctic.temperature,
         max_profile_chars=cfg.arctic.max_profile_chars,
     )
+    runtime_cfg = cfg.model_copy(
+        update={
+            "llm": LLMConfig(
+                provider=llm_provider,
+                model=llm_model,
+                base_url=llm_base_url.strip() or None,
+                temperature=cfg.llm.temperature,
+                max_tokens=cfg.llm.max_tokens,
+            )
+        }
+    )
     arctic_client = ArcticClient(config=arctic_cfg, backend=arctic_backend)
-    llm_client = _build_default_llm(cfg)
-    graph = Ask2InsightGraph(config=cfg, llm_client=llm_client, arctic_client=arctic_client)
+    llm_client = _build_default_llm(runtime_cfg, api_key_override=llm_api_key.strip() or None)
+    graph = Ask2InsightGraph(
+        config=runtime_cfg, llm_client=llm_client, arctic_client=arctic_client
+    )
 
     session_id = st.session_state["session_id"]
     db_path = str(registry.get_db_path(active_dataset.dataset_id))
