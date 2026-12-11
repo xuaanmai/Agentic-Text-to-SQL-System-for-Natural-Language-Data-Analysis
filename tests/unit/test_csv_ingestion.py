@@ -66,6 +66,35 @@ def test_get_table_preview(tmp_path: Path) -> None:
     assert preview[1]["revenue"] == 800
 
 
+def test_get_table_preview_pagination_and_sorting(tmp_path: Path) -> None:
+    registry = DatasetRegistry(tmp_path)
+    csv_bytes = b"id,name,score\n1,charlie,20\n2,Alpha,100\n3,bravo,5\n"
+    meta = registry.create_dataset("SortTest", [("scores.csv", csv_bytes)])
+    table_name = meta.tables[0].table_name
+
+    # Numeric descending: row with score=100 comes first and keeps id=2, name="Alpha"
+    num_desc = registry.get_table_preview(
+        meta.dataset_id, table_name, limit=2, offset=0, sort_by="score", sort_dir="desc"
+    )
+    assert [r["score"] for r in num_desc] == [100, 20]
+    assert [r["name"] for r in num_desc] == ["Alpha", "charlie"]
+
+    # Pagination offset=2 continues from the sorted order
+    num_desc_page2 = registry.get_table_preview(
+        meta.dataset_id, table_name, limit=2, offset=2, sort_by="score", sort_dir="desc"
+    )
+    assert len(num_desc_page2) == 1
+    assert num_desc_page2[0]["name"] == "bravo"
+    assert num_desc_page2[0]["score"] == 5
+
+    # Text ascending (alphabetical, case-insensitive): Alpha, bravo, charlie
+    txt_asc = registry.get_table_preview(
+        meta.dataset_id, table_name, limit=10, offset=0, sort_by="name", sort_dir="asc"
+    )
+    assert [r["name"] for r in txt_asc] == ["Alpha", "bravo", "charlie"]
+    assert [r["id"] for r in txt_asc] == [2, 3, 1]
+
+
 def test_empty_or_invalid_csv_raises_error(tmp_path: Path) -> None:
     registry = DatasetRegistry(tmp_path)
 

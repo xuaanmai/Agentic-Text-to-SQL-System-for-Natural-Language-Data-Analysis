@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from uuid import uuid4
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
@@ -139,6 +139,9 @@ def create_app(
         dataset_id: str,
         table_name: str,
         limit: int = 20,
+        offset: int = 0,
+        sort_by: str | None = None,
+        sort_dir: Literal["asc", "desc"] = "asc",
     ) -> dict[str, Any]:
         try:
             meta = active_registry.get_dataset(dataset_id)
@@ -147,11 +150,22 @@ def create_app(
                 raise DatasetNotFoundError(
                     f"Không tìm thấy bảng '{table_name}' trong dataset '{dataset_id}'"
                 )
-            rows = active_registry.get_table_preview(dataset_id, table_name, limit=limit)
+            rows = active_registry.get_table_preview(
+                dataset_id,
+                table_name,
+                limit=limit,
+                offset=offset,
+                sort_by=sort_by,
+                sort_dir=sort_dir,
+            )
             return {
                 "dataset_id": dataset_id,
                 "table_name": table_name,
                 "row_count": table_meta.row_count,
+                "offset": offset,
+                "limit": limit,
+                "sort_by": sort_by,
+                "sort_dir": sort_dir if sort_by else None,
                 "columns": [c.model_dump() for c in table_meta.columns],
                 "preview_rows": rows,
             }

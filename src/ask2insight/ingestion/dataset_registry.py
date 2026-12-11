@@ -7,7 +7,7 @@ import json
 import shutil
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from uuid import uuid4
 
 import duckdb
@@ -190,18 +190,46 @@ class DatasetRegistry:
         dataset_id: str,
         table_name: str,
         limit: int = 20,
+        offset: int = 0,
+        sort_by: str | None = None,
+        sort_dir: Literal["asc", "desc"] = "asc",
     ) -> list[dict[str, Any]]:
-        """Return up to `limit` preview rows from a validated table in read-only mode."""
+        """Return paginated and optionally sorted preview rows from a validated table."""
         metadata = self.get_dataset(dataset_id)
-        valid_tables = {t.table_name for t in metadata.tables}
-        if table_name not in valid_tables:
+        table_meta = next((t for t in metadata.tables if t.table_name == table_name), None)
+        if table_meta is None:
             raise DatasetNotFoundError(
                 f"Không tìm thấy bảng '{table_name}' trong dataset '{dataset_id}'"
             )
 
+        safe_limit = max(1, min(int(limit), 500))
+        safe_offset = max(0, int(offset))
+
+        order_clause = ""
+        if sort_by:
+            col_meta = next((c for c in table_meta.columns if c.name == sort_by), None)
+            if col_meta is None:
+                raise DatasetNotFoundError(
+                    f"Không tìm thấy cột '{sort_by}' trong bảng '{table_name}'"
+                )
+            direction = "DESC" if str(sort_dir).lower() == "desc" else "ASC"
+            quoted_col = '"' + col_meta.name.replace('"', '""') + '"'
+            dtype_upper = col_meta.dtype.upper()
+            is_text = any(tok in dtype_upper for tok in ("CHAR", "TEXT", "STRING", "VARCHAR"))
+            if is_text:
+                order_clause = (
+                    f" ORDER BY LOWER({quoted_col}) {direction} NULLS LAST, "
+                    f"{quoted_col} {direction} NULLS LAST"
+                )
+            else:
+                order_clause = f" ORDER BY {quoted_col} {direction} NULLS LAST"
+
         db_path = self.get_db_path(dataset_id)
         with duckdb.connect(str(db_path), read_only=True) as con:
-            cursor = con.execute(f'SELECT * FROM "{table_name}" LIMIT ?', [limit])
+            cursor = con.execute(
+                f'SELECT * FROM "{table_name}"{order_clause} LIMIT ? OFFSET ?',
+                [safe_limit, safe_offset],
+            )
             col_names = [desc[0] for desc in (cursor.description or [])]
             return [dict(zip(col_names, row, strict=True)) for row in cursor.fetchall()]
 
