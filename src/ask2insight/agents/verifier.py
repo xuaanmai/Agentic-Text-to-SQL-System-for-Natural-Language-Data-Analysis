@@ -62,6 +62,7 @@ def _collect_recursive_numbers(obj: Any, target: set[float]) -> None:
 def _collect_valid_numbers(
     evidences: dict[str, Evidence],
     python_outputs: dict[str, Any] | None,
+    extra_data: Any = None,
 ) -> set[float]:
     valid_nums: set[float] = set()
 
@@ -88,6 +89,9 @@ def _collect_valid_numbers(
 
     if python_outputs:
         _collect_recursive_numbers(python_outputs, valid_nums)
+
+    if extra_data:
+        _collect_recursive_numbers(extra_data, valid_nums)
 
     return valid_nums
 
@@ -134,9 +138,10 @@ def check_grounding(
     insight: Insight,
     evidences: dict[str, Evidence],
     python_outputs: dict[str, Any] | None = None,
+    extra_data: Any = None,
 ) -> tuple[bool, list[str]]:
     """Verify every numeric claim in `insight` against Evidence Parquet and Python outputs."""
-    valid_nums = _collect_valid_numbers(evidences, python_outputs)
+    valid_nums = _collect_valid_numbers(evidences, python_outputs, extra_data=extra_data)
     ungrounded: list[str] = []
 
     for finding in insight.findings:
@@ -183,10 +188,20 @@ def run_verifier(
         )
         return state
 
+    catalog_data: Any = None
+    if state.db_path:
+        catalog_path = Path(state.db_path).parent / "column_catalog.json"
+        if catalog_path.exists():
+            try:
+                catalog_data = json.loads(catalog_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                catalog_data = None
+
     grounding_ok, ungrounded = check_grounding(
         insight=state.insight,
         evidences=state.evidences,
         python_outputs=state.python_outputs,
+        extra_data=catalog_data,
     )
 
     interp = VerifierInterpretationOutput()

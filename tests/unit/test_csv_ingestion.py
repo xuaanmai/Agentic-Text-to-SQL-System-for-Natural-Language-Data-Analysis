@@ -131,6 +131,16 @@ def test_get_column_stats_numeric_and_categorical(tmp_path: Path) -> None:
         {"value": "HCM", "count": 1},
     ]
 
+    # Verify column_catalog.json was persisted on ingestion and survives new registry instance
+    catalog_path = tmp_path / meta.dataset_id / "column_catalog.json"
+    assert catalog_path.exists()
+
+    registry.save_column_meaning(meta.dataset_id, table_name, "amount", "Mô tả số tiền giao dịch.")
+    reloaded = DatasetRegistry(tmp_path)
+    reloaded_stats = reloaded.get_column_stats(meta.dataset_id, table_name, "amount")
+    assert reloaded_stats["meaning"] == "Mô tả số tiền giao dịch."
+    assert reloaded_stats["numeric_stats"]["median"] == 25.0
+
 
 def test_empty_or_invalid_csv_raises_error(tmp_path: Path) -> None:
     registry = DatasetRegistry(tmp_path)

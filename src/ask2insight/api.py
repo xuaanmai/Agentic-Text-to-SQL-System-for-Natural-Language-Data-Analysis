@@ -96,7 +96,6 @@ def create_app(
     api.state.registry = active_registry
     api.state.session_store = active_sessions
     api.state.graph = active_graph
-    meaning_cache: dict[tuple[str, str, str], str] = {}
 
     @api.post("/api/v1/datasets/upload", response_model=DatasetMetadata)
     async def upload_dataset(
@@ -189,9 +188,8 @@ def create_app(
         except DatasetNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
-        cache_key = (dataset_id, table_name, column_name)
-        meaning = meaning_cache.get(cache_key)
-        if meaning is None and include_meaning:
+        meaning = stats.get("meaning")
+        if not meaning and include_meaning:
             llm_client = active_graph.llm_client
             if llm_client is not None:
                 try:
@@ -213,7 +211,12 @@ def create_app(
                     text = resp.content.strip()
                     if text:
                         meaning = text
-                        meaning_cache[cache_key] = meaning
+                        active_registry.save_column_meaning(
+                            dataset_id=dataset_id,
+                            table_name=table_name,
+                            column_name=column_name,
+                            meaning=meaning,
+                        )
                 except (Ask2InsightError, ValueError, RuntimeError, OSError):
                     meaning = None
 
