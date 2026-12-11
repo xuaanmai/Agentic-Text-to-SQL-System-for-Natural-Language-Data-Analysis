@@ -1,5 +1,12 @@
 import React, { useRef, useState } from "react";
-import { Activity, Database, RefreshCw, UploadCloud } from "lucide-react";
+import {
+  Activity,
+  Database,
+  PanelLeftClose,
+  PanelLeftOpen,
+  RefreshCw,
+  UploadCloud,
+} from "lucide-react";
 
 export default function Sidebar({
   datasets,
@@ -8,6 +15,8 @@ export default function Sidebar({
   onUploaded,
   onRefresh,
   onToast,
+  collapsed,
+  onToggleCollapse,
 }) {
   const [datasetName, setDatasetName] = useState("My Dataset");
   const [selectedFiles, setSelectedFiles] = useState([]);
@@ -54,14 +63,50 @@ export default function Sidebar({
     }
   };
 
+  if (collapsed) {
+    return (
+      <aside className="sidebar sidebar-collapsed">
+        <button
+          type="button"
+          className="btn btn-ghost btn-xs collapse-btn"
+          title="Mở rộng thanh dữ liệu"
+          onClick={onToggleCollapse}
+        >
+          <PanelLeftOpen size={16} />
+        </button>
+        <div className="collapsed-list">
+          {datasets.map((d) => (
+            <button
+              key={d.dataset_id}
+              type="button"
+              className={`collapsed-item ${d.dataset_id === activeDatasetId ? "active" : ""}`}
+              title={d.tables.map((t) => t.table_name).join(", ") || d.name}
+              onClick={() => onSelectDataset(d.dataset_id)}
+            >
+              <Database size={15} />
+            </button>
+          ))}
+        </div>
+      </aside>
+    );
+  }
+
   return (
     <aside className="sidebar">
       <div className="brand">
         <div className="brand-logo">A2I</div>
-        <div>
+        <div style={{ flex: 1 }}>
           <div className="brand-title">Ask2Insight</div>
           <div className="brand-sub">Agentic Text-to-SQL</div>
         </div>
+        <button
+          type="button"
+          className="btn btn-ghost btn-xs collapse-btn"
+          title="Thu gọn thanh bên trái"
+          onClick={onToggleCollapse}
+        >
+          <PanelLeftClose size={16} />
+        </button>
       </div>
 
       <section className="sidebar-card">
@@ -135,6 +180,7 @@ export default function Sidebar({
           ) : (
             datasets.map((d) => {
               const totalRows = d.tables.reduce((acc, t) => acc + (t.row_count || 0), 0);
+              const tableNames = d.tables.map((t) => t.table_name).join(", ");
               return (
                 <div
                   key={d.dataset_id}
@@ -144,6 +190,11 @@ export default function Sidebar({
                   onClick={() => onSelectDataset(d.dataset_id)}
                 >
                   <div className="dataset-name">{d.name}</div>
+                  {tableNames && (
+                    <div className="dataset-meta" style={{ wordBreak: "break-all" }}>
+                      {tableNames}
+                    </div>
+                  )}
                   <div className="dataset-meta">
                     {d.tables.length} bảng • {totalRows.toLocaleString()} dòng
                   </div>

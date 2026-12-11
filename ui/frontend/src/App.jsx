@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Send, Table2 } from "lucide-react";
+import { MessageSquare, Send, Table2 } from "lucide-react";
 import Sidebar from "./components/Sidebar.jsx";
 import SchemaModal from "./components/SchemaModal.jsx";
 import AssistantCard from "./components/AssistantCard.jsx";
+import DataExplorerView from "./components/DataExplorerView.jsx";
 
 const SUGGESTIONS = [
   "Tổng quan số lượng bản ghi và các chỉ số chính trong dữ liệu",
@@ -20,6 +21,8 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [pendingClarify, setPendingClarify] = useState(false);
   const [showSchema, setShowSchema] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [activeView, setActiveView] = useState("data");
   const [toast, setToast] = useState("");
   const feedRef = useRef(null);
 
@@ -100,15 +103,34 @@ export default function App() {
     setPendingClarify(false);
   };
 
+  const handleSelectDataset = (id) => {
+    setActiveView("data");
+    if (id === activeDatasetId) return;
+    setActiveDatasetId(id);
+    setSessionId(crypto.randomUUID().slice(0, 12));
+    setMessages([]);
+    setPendingClarify(false);
+  };
+
+  const handleUploaded = async (id) => {
+    await fetchDatasets(id);
+    setSessionId(crypto.randomUUID().slice(0, 12));
+    setMessages([]);
+    setPendingClarify(false);
+    setActiveView("data");
+  };
+
   return (
-    <div className="app-shell">
+    <div className={`app-shell ${sidebarCollapsed ? "sidebar-is-collapsed" : ""}`}>
       <Sidebar
         datasets={datasets}
         activeDatasetId={activeDatasetId}
-        onSelectDataset={setActiveDatasetId}
-        onUploaded={(id) => fetchDatasets(id)}
+        onSelectDataset={handleSelectDataset}
+        onUploaded={handleUploaded}
         onRefresh={() => fetchDatasets()}
         onToast={showToast}
+        collapsed={sidebarCollapsed}
+        onToggleCollapse={() => setSidebarCollapsed((prev) => !prev)}
       />
 
       <main className="workspace">
@@ -119,7 +141,22 @@ export default function App() {
                 ? `${activeDataset.name} (${activeDataset.tables.length} bảng)`
                 : "Chưa chọn Dataset"}
             </span>
-            <span className="pill pill-muted">Phiên: {sessionId}</span>
+            <div className="view-switch">
+              <button
+                type="button"
+                className={`view-btn ${activeView === "data" ? "active" : ""}`}
+                onClick={() => setActiveView("data")}
+              >
+                <Table2 size={14} /> Dữ liệu
+              </button>
+              <button
+                type="button"
+                className={`view-btn ${activeView === "chat" ? "active" : ""}`}
+                onClick={() => setActiveView("chat")}
+              >
+                <MessageSquare size={14} /> Hỏi đáp AI
+              </button>
+            </div>
           </div>
           <div className="topbar-actions">
             <button
@@ -127,15 +164,21 @@ export default function App() {
               disabled={!activeDataset}
               onClick={() => setShowSchema(true)}
             >
-              <Table2 size={14} /> Schema &amp; Preview
+              <Table2 size={14} /> Schema
             </button>
-            <button className="btn btn-ghost" onClick={handleNewSession}>
-              Phiên mới
-            </button>
+            {activeView === "chat" && (
+              <button className="btn btn-ghost" onClick={handleNewSession}>
+                Phiên mới
+              </button>
+            )}
           </div>
         </header>
 
-        <div ref={feedRef} className="chat-feed">
+        {activeView === "data" ? (
+          <DataExplorerView dataset={activeDataset} />
+        ) : (
+          <>
+            <div ref={feedRef} className="chat-feed">
           {messages.length === 0 ? (
             <div className="empty-state">
               <div className="hero-badge">DuckDB • Read-Only • Verifier Grounded</div>
@@ -228,6 +271,8 @@ export default function App() {
             </button>
           </div>
         </form>
+          </>
+        )}
       </main>
 
       {showSchema && (
