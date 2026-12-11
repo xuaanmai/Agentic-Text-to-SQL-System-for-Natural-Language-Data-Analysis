@@ -218,6 +218,7 @@ class AgentState(BaseModel):
     dataset_id: str
     db_path: str = ""
     question: str
+    raw_question: str | None = None
     conversation_history: list[dict[str, Any]] = Field(default_factory=list)
     route_decision: RouteDecision | None = None
     schema_context: SchemaContext | None = None

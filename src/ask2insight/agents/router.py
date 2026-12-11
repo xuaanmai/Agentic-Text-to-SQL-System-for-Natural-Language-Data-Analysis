@@ -55,6 +55,16 @@ def _format_schema_summary(state: AgentState) -> str:
     return "Chưa nạp chi tiết schema bảng dữ liệu."
 
 
+def _was_previous_turn_clarify(state: AgentState) -> bool:
+    """Return True if the immediately preceding turn was already a `clarify` prompt."""
+    if "(Làm rõ:" in state.question:
+        return True
+    if not state.conversation_history:
+        return False
+    last_turn = state.conversation_history[-1]
+    return str(last_turn.get("route", "")).strip() == "clarify"
+
+
 def run_router(
     state: AgentState,
     llm: LLMClient,
@@ -84,12 +94,18 @@ def run_router(
             prompt_tokens=response.prompt_tokens,
             completion_tokens=response.completion_tokens,
         )
-        if decision.route == "clarify" and not (
-            decision.clarify_question and decision.clarify_question.strip()
-        ):
-            decision.clarify_question = (
-                "Bạn có thể làm rõ thêm chỉ số hoặc điều kiện cụ thể cần phân tích không?"
-            )
+        if decision.route == "clarify":
+            if _was_previous_turn_clarify(state):
+                decision = RouteDecision(
+                    route="analysis",
+                    complexity=max(1, decision.complexity),
+                    clarify_question=None,
+                    reason="auto_resolve_consecutive_clarify",
+                )
+            elif not (decision.clarify_question and decision.clarify_question.strip()):
+                decision.clarify_question = (
+                    "Bạn có thể làm rõ thêm chỉ số hoặc điều kiện cụ thể cần phân tích không?"
+                )
     except (ValidationError, json.JSONDecodeError, ValueError):
         budget.record_llm_call(prompt_tokens=0, completion_tokens=0)
         decision = RouteDecision(

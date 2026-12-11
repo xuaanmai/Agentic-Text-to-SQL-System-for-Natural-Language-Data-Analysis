@@ -25,7 +25,7 @@ Question:
 Instructions:
 - Make sure you only output the information that is asked in the question. If the question asks for a specific column, make sure to only include that column in the SELECT clause, nothing more.
 - Generate only ONE read-only `SELECT` or `WITH ... SELECT` query. Never use DDL/DML or system commands (`INSERT`, `UPDATE`, `DELETE`, `DROP`, `CREATE`, `ALTER`, `COPY`, `ATTACH`, `PRAGMA`, `EXPORT`) or external file functions (`read_csv`, `read_parquet`, `glob`).
-- Use exact table and column names from the Database Schema (double-quote identifiers if needed) and match filter values against the Column Value Profiles.
+- Use exact table and column names from the Database Schema (double-quote identifiers if needed) and match filter values against the Column Value Profiles. Never query system catalogs (`information_schema`, `duckdb_columns`, `sqlite_master`); if the question asks about available columns, schema structure, or sample rows, run `SELECT * FROM "<table_name>" LIMIT 5` on the relevant table from Database Schema.
 - Follow DuckDB SQL syntax (do NOT use SQLite-only syntax like `STRFTIME`):
   - Use `ILIKE` for case-insensitive string matching.
   - Use `TRY_CAST(... AS ...)` for safe type casting.

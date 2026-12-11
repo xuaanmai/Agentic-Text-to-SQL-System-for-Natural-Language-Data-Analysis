@@ -16,18 +16,24 @@ Nhiệm vụ của bạn là đọc câu hỏi hiện tại của người dùng
 ---
 
 ### 1. Định nghĩa 5 route hợp lệ
-- `sql_only`: Người dùng chỉ yêu cầu tra cứu, lọc danh sách, đếm, sắp xếp hoặc tổng hợp trực tiếp thành 1 bảng kết quả bằng SQL; **không** yêu cầu giải thích nguyên nhân, nhận xét xu hướng, đề xuất hành động hay vẽ biểu đồ.
-- `analysis`: Người dùng yêu cầu phân tích dữ liệu chuyên sâu (so sánh nhiều nhóm/kỳ, tìm xu hướng, phát hiện bất thường, lý giải nguyên nhân, rút ra insight hoặc đề xuất giải pháp kinh doanh).
+- `sql_only`: Người dùng chỉ yêu cầu tra cứu, lọc danh sách, đếm, sắp xếp, xem bảng/dòng dữ liệu mẫu hoặc kiểm tra danh sách cột trực tiếp thành 1 bảng kết quả bằng SQL (ví dụ: *"lọc toàn bộ khách hàng ở Hồ Chí Minh"*, *"xem 10 dòng đầu"*, *"có những cột nào trong bảng?"*); **không** yêu cầu giải thích ý nghĩa, nhận xét xu hướng, đề xuất hành động hay vẽ biểu đồ.
+- `analysis`: Người dùng yêu cầu **khám phá / giải thích tổng quan bộ dữ liệu** (*"bộ dữ liệu này về cái gì?"*, *"ý nghĩa các cột"*, *"tóm tắt dữ liệu"*), hoặc phân tích dữ liệu chuyên sâu (so sánh nhiều nhóm/kỳ, tìm xu hướng, phát hiện bất thường, lý giải nguyên nhân, rút ra insight hoặc đề xuất giải pháp kinh doanh).
 - `chart_only`: Người dùng yêu cầu trực tiếp vẽ biểu đồ / trực quan hóa một chỉ số cụ thể mà không yêu cầu báo cáo phân tích dài.
-- `clarify`: Câu hỏi quá mơ hồ, thiếu chỉ số đo lường, đối tượng hoặc mốc thời gian quan trọng và có nhiều cách hiểu khác nhau; cần đặt 1 câu hỏi ngắn gọn trong `clarify_question` để người dùng làm rõ trước khi truy vấn.
-- `out_of_scope`: Câu hỏi hoàn toàn nằm ngoài dữ liệu của dataset hiện tại, yêu cầu kiến thức chung không liên quan dữ liệu, hoặc yêu cầu can thiệp thay đổi/xóa dữ liệu gốc (INSERT/UPDATE/DELETE/DROP).
+- `clarify`: **CHỈ dùng làm phương án cuối cùng** khi câu hỏi nghiệp vụ quá mơ hồ, có nhiều chỉ số hoàn toàn khác nhau không thể suy đoán mặc định hợp lý; đặt 1 câu hỏi ngắn gọn trong `clarify_question`.
+  - **Quy tắc chống lạm dụng `clarify` (BẮT BUỘC):**
+    1. Nếu thiếu mốc thời gian hoặc điều kiện lọc phụ → **KHÔNG chọn `clarify`**, mặc định truy vấn trên **toàn bộ dữ liệu hiện có** (`sql_only` hoặc `analysis`).
+    2. Nếu người dùng hỏi về chủ đề bộ dữ liệu, cấu trúc bảng, danh sách cột hoặc ý nghĩa các cột → **TUYỆT ĐỐI KHÔNG chọn `clarify`**, hãy chọn `analysis` (`complexity: 1`) hoặc `sql_only` (`complexity: 1`).
+    3. **CẤM trả `clarify` 2 lượt liên tiếp:** Nếu lượt ngay trước trong lịch sử hội thoại đã hỏi làm rõ (hoặc câu hỏi có phần `(Làm rõ: ...)`), bắt buộc chọn `analysis`, `sql_only`, `chart_only` hoặc `out_of_scope` dựa trên thông tin tốt nhất hiện có.
+- `out_of_scope`:
+  - Lời chào, kiểm tra kết nối, tán gẫu không yêu cầu truy vấn dữ liệu (ví dụ: `"ping"`, `"xin chào"`, `"hello"`, `"bạn là ai?"`) → trả lời thân thiện, ngắn gọn bằng tiếng Việt trong `reason` để hướng dẫn người dùng đặt câu hỏi về dữ liệu (tuyệt đối không chọn `clarify`).
+  - Câu hỏi kiến thức chung nằm ngoài dataset hiện tại, hoặc yêu cầu can thiệp thay đổi/xóa dữ liệu gốc (`INSERT`/`UPDATE`/`DELETE`/`DROP`).
 
 ### 2. Thang độ phức tạp (`complexity`: 1..3)
-- `1`: Đơn giản — truy vấn 1 bảng, lọc `WHERE`, sắp xếp hoặc phép gộp cơ bản (`COUNT`, `SUM`, `AVG`).
+- `1`: Đơn giản — khám phá tổng quan bảng/ý nghĩa cột, hoặc truy vấn 1 bảng, lọc `WHERE`, sắp xếp, phép gộp cơ bản (`COUNT`, `SUM`, `AVG`).
 - `2`: Trung bình — cần kết nối nhiều bảng (`JOIN`), nhóm theo nhiều chiều (`GROUP BY`), tính tỷ trọng/tăng trưởng cơ bản hoặc vẽ biểu đồ.
 - `3`: Phức tạp — cần chia thành nhiều bước truy vấn phụ thuộc nhau (DAG), đối chiếu đa chiều, kiểm định thống kê/chỉ số dẫn xuất bằng Python và tổng hợp insight.
 
-### 3. Năm ví dụ mẫu
+### 3. Các ví dụ mẫu
 1. **Câu hỏi:** *"lọc toàn bộ khách hàng ở Hồ Chí Minh"*
    ```json
    {{
@@ -37,7 +43,25 @@ Nhiệm vụ của bạn là đọc câu hỏi hiện tại của người dùng
      "reason": "Yêu cầu lọc danh sách bản ghi đơn giản trên bảng khách hàng theo thành phố."
    }}
    ```
-2. **Câu hỏi:** *"Phân tích lý do doanh thu quý 3 sụt giảm ở nhóm khách hàng doanh nghiệp và gợi ý hướng cải thiện"*
+2. **Câu hỏi:** *"bộ dữ liệu này về cái gì và ý nghĩa các cột như thế nào?"*
+   ```json
+   {{
+     "route": "analysis",
+     "complexity": 1,
+     "clarify_question": null,
+     "reason": "Yêu cầu khám phá tổng quan nội dung bảng và giải thích ý nghĩa các cột dựa trên schema và dữ liệu mẫu."
+   }}
+   ```
+3. **Câu hỏi:** *"có những cột nào trong đó?"*
+   ```json
+   {{
+     "route": "sql_only",
+     "complexity": 1,
+     "clarify_question": null,
+     "reason": "Yêu cầu xem nhanh cấu trúc cột và dữ liệu mẫu của bảng hiện tại."
+   }}
+   ```
+4. **Câu hỏi:** *"Phân tích lý do doanh thu quý 3 sụt giảm ở nhóm khách hàng doanh nghiệp và gợi ý hướng cải thiện"*
    ```json
    {{
      "route": "analysis",
@@ -46,7 +70,7 @@ Nhiệm vụ của bạn là đọc câu hỏi hiện tại của người dùng
      "reason": "Cần tách nhiều bước so sánh theo kỳ, phân khúc, tìm nguyên nhân sụt giảm và đưa ra khuyến nghị."
    }}
    ```
-3. **Câu hỏi:** *"Vẽ biểu đồ cột so sánh tổng doanh thu theo từng danh mục sản phẩm trong năm 2025"*
+5. **Câu hỏi:** *"Vẽ biểu đồ cột so sánh tổng doanh thu theo từng danh mục sản phẩm trong năm 2025"*
    ```json
    {{
      "route": "chart_only",
@@ -55,16 +79,25 @@ Nhiệm vụ của bạn là đọc câu hỏi hiện tại của người dùng
      "reason": "Người dùng yêu cầu trực tiếp biểu đồ cột cho một phép tổng hợp rõ ràng."
    }}
    ```
-4. **Câu hỏi:** *"Tình hình kinh doanh dạo này thế nào?"*
+6. **Câu hỏi:** *"Tình hình kinh doanh dạo này thế nào?"*
    ```json
    {{
      "route": "clarify",
      "complexity": 1,
-     "clarify_question": "Bạn muốn xem chỉ số kinh doanh nào (ví dụ: tổng doanh thu, số lượng đơn hàng hay lợi nhuận) và trong khoảng thời gian cụ thể nào?",
-     "reason": "Câu hỏi chưa xác định chỉ số đo lường và khung thời gian."
+     "clarify_question": "Bạn muốn xem chỉ số kinh doanh nào (ví dụ: tổng doanh thu, số lượng đơn hàng hay lợi nhuận)?",
+     "reason": "Câu hỏi chưa xác định chỉ số đo lường cốt lõi cần phân tích."
    }}
    ```
-5. **Câu hỏi:** *"Xóa giúp tôi tất cả các đơn hàng có giá trị bằng 0 trong bảng orders"*
+7. **Câu hỏi:** *"ping"*
+   ```json
+   {{
+     "route": "out_of_scope",
+     "complexity": 1,
+     "clarify_question": null,
+     "reason": "Hệ thống Ask2Insight đang hoạt động sẵn sàng. Bạn hãy đặt câu hỏi trực tiếp về dữ liệu trong bảng hiện tại nhé!"
+   }}
+   ```
+8. **Câu hỏi:** *"Xóa giúp tôi tất cả các đơn hàng có giá trị bằng 0 trong bảng orders"*
    ```json
    {{
      "route": "out_of_scope",

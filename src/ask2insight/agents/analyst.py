@@ -110,10 +110,19 @@ def _generate_and_run_python(
     return False, None, "Không thể thực thi mã Python."
 
 
+_CHART_INTENT_KEYWORDS = ("biểu đồ", "chart", "plot", "graph", "vẽ", "trực quan")
+
+
+def _wants_chart(question: str) -> bool:
+    q = question.lower()
+    return any(kw in q for kw in _CHART_INTENT_KEYWORDS)
+
+
 def _generate_charts(
     state: AgentState,
     llm: LLMClient,
     budget: BudgetController,
+    force_chart: bool = False,
 ) -> AgentState:
     """Ask LLM for 1-2 ChartSpec definitions and render them via `make_chart`."""
     if not state.evidences or budget.check() is not None:
@@ -132,14 +141,30 @@ def _generate_charts(
     if not ev_catalog:
         return state
 
+    if force_chart:
+        guidance = (
+            "QUAN TRỌNG: Chỉ đề xuất biểu đồ nếu có bảng Evidence thực sự chứa đúng các cột và phép "
+            "tổng hợp mà câu hỏi yêu cầu (ví dụ nếu cần đếm/tổng hợp theo nhóm mà Evidence hiện có chỉ "
+            "là vài dòng dữ liệu mẫu thô chưa gom nhóm, hãy trả về {\"charts\": []} để hệ thống chạy "
+            "truy vấn SQL mới).\n"
+        )
+    else:
+        guidance = (
+            "QUAN TRỌNG: Chỉ đề xuất biểu đồ khi thực sự hữu ích và trực quan (có dữ liệu đã gom nhóm/"
+            "so sánh từ 2 điểm dữ liệu trở lên). Nếu câu hỏi chỉ là khám phá cấu trúc/lĩnh vực dữ liệu, "
+            "trả về 1 con số duy nhất, hoặc bảng Evidence chỉ là vài dòng mẫu thô chưa tổng hợp thì "
+            "hãy trả về {\"charts\": []}.\n"
+        )
+
     prompt = (
         "Bạn là chuyên gia trực quan hóa dữ liệu. Dựa trên câu hỏi của người dùng và "
-        "các bảng Evidence bên dưới, hãy đề xuất 1 đến 2 biểu đồ Plotly phù hợp nhất.\n\n"
+        "các bảng Evidence bên dưới, hãy quyết định có nên vẽ biểu đồ Plotly hay không (tối đa 2 biểu đồ).\n\n"
         f"Câu hỏi: {state.question}\n\n"
         f"Danh sách Evidence:\n{json.dumps(ev_catalog, ensure_ascii=False, default=str)}\n\n"
         "Các loại `chart_type` hợp lệ: bar (hỗ trợ barmode='group'|'stack', orientation='v'|'h', "
         "y có thể là 1 cột hoặc list cột), line, area, scatter (hỗ trợ size), pie (hỗ trợ hole, top_n), "
         "box, histogram, heatmap (hỗ trợ z), combo (2 trục Y với y và y2).\n"
+        f"{guidance}"
         "Chỉ trả về JSON hợp lệ theo dạng:\n"
         '{"charts": [{"chart_type": "bar", "evidence_id": "e1", "x": "...", "y": "...", '
         '"title": "...", "x_label": "...", "y_label": "..."}]}'
@@ -173,7 +198,7 @@ def run_chart_only(
     budget: BudgetController,
 ) -> AgentState:
     """Generate charts directly from existing session `state.evidence` (Step 3 only)."""
-    return _generate_charts(state=state, llm=llm, budget=budget)
+    return _generate_charts(state=state, llm=llm, budget=budget, force_chart=True)
 
 
 def run_analyst(
@@ -222,8 +247,9 @@ def run_analyst(
             if err:
                 task.errors.append(err)
 
-    # Step 2: Generate derived metrics via Python sandbox (with up to 1 retry)
-    if evidence_paths and budget.check() is None:
+    # Step 2: Generate derived metrics via Python sandbox (skip for simple complexity=1 queries)
+    complexity = state.route_decision.complexity if state.route_decision else 2
+    if complexity >= 2 and evidence_paths and budget.check() is None:
         derived_prompt = (
             "Dựa trên câu hỏi của người dùng và các bảng Evidence đã nạp sẵn trong `dfs` "
             f"(khóa: {list(evidence_paths.keys())}), hãy viết 1 đoạn mã Python ngắn tính các "
@@ -244,8 +270,14 @@ def run_analyst(
         if ok and data is not None:
             state.python_outputs["derived_metrics"] = data
 
-    # Step 3: Generate 1-2 Plotly charts
-    state = _generate_charts(state=state, llm=llm, budget=budget)
+    # Step 3: Generate 1-2 Plotly charts only when meaningful or explicitly requested
+    if complexity >= 2 or _wants_chart(state.question):
+        state = _generate_charts(
+            state=state,
+            llm=llm,
+            budget=budget,
+            force_chart=_wants_chart(state.question),
+        )
 
     # Step 4: Synthesize structured Insight using `analyst_insight.md`
     if budget.check() is None:

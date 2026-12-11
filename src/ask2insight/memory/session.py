@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import threading
 from datetime import UTC, datetime
 from pathlib import Path
@@ -89,9 +90,15 @@ class SessionStore:
         dataset_id: str,
         db_path: str,
         question: str,
+        is_clarify_reply: bool | None = None,
     ) -> AgentState:
         """Build a new `AgentState` pre-populated with prior turns and same-dataset context."""
         record = self.get_or_create(session_id=session_id, dataset_id=dataset_id)
+        if is_clarify_reply is False and record.pending_clarify:
+            with self._lock:
+                record.pending_clarify = False
+                self._save_locked(record)
+
         history_dicts = [
             {"role": turn.role, "content": turn.content, "route": turn.route}
             for turn in record.history
@@ -103,20 +110,33 @@ class SessionStore:
             prior_evidences = dict(record.last_state.evidences)
             prior_schema = record.last_state.schema_context
 
+        should_merge = record.pending_clarify and (is_clarify_reply is not False)
         effective_question = question
-        if record.pending_clarify and record.history:
+        if should_merge and record.history:
             last_user = next(
                 (t.content for t in reversed(record.history) if t.role == "user"),
                 None,
             )
             if last_user:
-                effective_question = f"{last_user} (Làm rõ: {question})"
+                base_question = re.sub(r"\s*\(Làm rõ:.*$", "", last_user).strip()
+                trivial_greetings = {
+                    "ping",
+                    "hi",
+                    "hello",
+                    "alo",
+                    "test",
+                    "xin chào",
+                    "chào",
+                }
+                if base_question and base_question.lower() not in trivial_greetings:
+                    effective_question = f"{base_question} (Làm rõ: {question})"
 
         return AgentState(
             session_id=session_id,
             dataset_id=dataset_id,
             db_path=db_path,
             question=effective_question,
+            raw_question=question,
             conversation_history=history_dicts,
             schema_context=prior_schema,
             evidences=prior_evidences,
@@ -126,6 +146,7 @@ class SessionStore:
         """Append the completed user/assistant turn and persist the updated session."""
         record = self.get_or_create(session_id=session_id, dataset_id=state.dataset_id)
         route = state.route_decision.route if state.route_decision else None
+        user_text = state.raw_question or re.sub(r"\s*\(Làm rõ:.*$", "", state.question).strip()
         assistant_text = (
             state.final_response.answer_markdown
             if state.final_response is not None
@@ -133,12 +154,15 @@ class SessionStore:
         )
 
         with self._lock:
+            was_pending_clarify = record.pending_clarify
             record.dataset_id = state.dataset_id
-            record.history.append(Turn(role="user", content=state.question, route=route))
+            record.history.append(Turn(role="user", content=user_text, route=route))
             record.history.append(Turn(role="assistant", content=assistant_text, route=route))
             record.last_state = state
             record.pending_clarify = bool(
-                state.final_response is not None and state.final_response.route == "clarify"
+                not was_pending_clarify
+                and state.final_response is not None
+                and state.final_response.route == "clarify"
             )
             record.updated_at = datetime.now(UTC)
             self._sessions[session_id] = record

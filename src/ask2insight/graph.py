@@ -131,16 +131,26 @@ class Ask2InsightGraph:
             tok0 = _total_tokens(budget)
             if self.llm_client is not None:
                 state = run_chart_only(state, self.llm_client, budget)
+            if state.charts:
+                active_tracer.log(
+                    node="analyst_chart_only",
+                    route=route,
+                    output_summary=f"charts={len(state.charts)}",
+                    decision_reason="reused_session_evidences",
+                    tokens=_total_tokens(budget) - tok0,
+                    latency_ms=(time.perf_counter() - t0) * 1000,
+                )
+                state = run_responder(state, self.config)
+                active_tracer.log(node="responder", route=route, decision_reason="chart_only_done")
+                return state
             active_tracer.log(
                 node="analyst_chart_only",
                 route=route,
-                output_summary=f"charts={len(state.charts)}",
+                output_summary="charts=0",
+                decision_reason="existing_evidences_insufficient_fallback_to_sql",
                 tokens=_total_tokens(budget) - tok0,
                 latency_ms=(time.perf_counter() - t0) * 1000,
             )
-            state = run_responder(state, self.config)
-            active_tracer.log(node="responder", route=route, decision_reason="chart_only_done")
-            return state
 
         # Stage 1: Schema Grounding
         t0 = time.perf_counter()
@@ -160,12 +170,15 @@ class Ask2InsightGraph:
         #             -> Stage 5 (Analyst) -> Stage 6 (Verifier)
         replan_reason: str | None = None
         missing_questions: list[str] | None = None
+        last_valid_insight = state.insight
 
         while True:
             # Stage 2 <-> Stage 3 inner replan loop
             while True:
                 if stop_reason := budget.check():
                     state.stop_reason = stop_reason
+                    if state.insight is None and last_valid_insight is not None:
+                        state.insight = last_valid_insight
                     return self._finalize(state, route, active_tracer)
 
                 t0 = time.perf_counter()
@@ -194,6 +207,8 @@ class Ask2InsightGraph:
 
                 if stop_reason := budget.check():
                     state.stop_reason = stop_reason
+                    if state.insight is None and last_valid_insight is not None:
+                        state.insight = last_valid_insight
                     return self._finalize(state, route, active_tracer)
 
                 t0 = time.perf_counter()
@@ -306,8 +321,12 @@ class Ask2InsightGraph:
             else:
                 missing_questions = [state.question]
             replan_reason = "outer_loop: Verifier yêu cầu bổ sung hoặc kiểm chứng lại."
+            if state.insight is not None:
+                last_valid_insight = state.insight
             state.insight = None
 
+        if state.insight is None and last_valid_insight is not None:
+            state.insight = last_valid_insight
         return self._finalize(state, route, active_tracer)
 
     def _finalize(self, state: AgentState, route: str, tracer: Tracer) -> AgentState:

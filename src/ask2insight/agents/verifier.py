@@ -20,6 +20,11 @@ from ask2insight.state import AgentState, Evidence, Insight, VerifierReport
 _NUMBER_RE = re.compile(
     r"(?<![a-zA-Z0-9_])[-+]?(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:[.,]\d+)?)%?"
 )
+_DATETIME_SPAN_RE = re.compile(
+    r"\b\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)?\b"
+    r"|\b\d{1,2}/\d{1,2}/\d{2,4}\b"
+    r"|\b\d{1,2}:\d{2}(?::\d{2})?(?:[+-]\d{2}:?\d{2})?\b"
+)
 
 
 class VerifierInterpretationOutput(BaseModel):
@@ -62,6 +67,7 @@ def _collect_valid_numbers(
 
     for ev in evidences.values():
         _add_numeric(valid_nums, ev.n_rows)
+        _add_numeric(valid_nums, len(ev.columns))
         _collect_recursive_numbers(ev.summary, valid_nums)
 
         if ev.parquet_path and Path(ev.parquet_path).exists():
@@ -144,10 +150,11 @@ def check_grounding(
         *insight.anomalies,
     ]
     for text in texts:
-        for match in _NUMBER_RE.finditer(text):
+        cleaned_text = _DATETIME_SPAN_RE.sub(" ", text)
+        for match in _NUMBER_RE.finditer(cleaned_text):
             raw = match.group(0)
             val = _parse_number_token(raw)
-            if val is None or _should_ignore_match(text, match, val):
+            if val is None or _should_ignore_match(cleaned_text, match, val):
                 continue
 
             matched = any(

@@ -82,3 +82,30 @@ def test_grounding_catches_fabricated_number_and_missing_evidence_id(tmp_path: P
     assert ok is False
     assert "99999" in ungrounded
     assert "invalid_evidence_id:e99" in ungrounded
+
+
+def test_grounding_ignores_iso_timestamps_and_dates(tmp_path: Path) -> None:
+    evidences = _make_evidence(tmp_path, "e1", {"total_rows": [1877.0]})
+    insight = Insight(
+        headline="Bộ dữ liệu gồm 1877 bản ghi tỷ giá ghi nhận lúc 2026-10-05T09:06:30+07:00.",
+        findings=[
+            Finding(
+                text=(
+                    "Mốc thời gian mẫu từ 05/10/2026 09:06:30 đến 2026-10-05T09:06:30+07:00 "
+                    "với tổng 1877 dòng."
+                ),
+                refs=[
+                    NumberRef(
+                        value=1877.0,
+                        evidence_id="e1",
+                        column="total_rows",
+                        source="sql",
+                    )
+                ],
+            )
+        ],
+    )
+
+    ok, ungrounded = check_grounding(insight, evidences, {})
+    assert ok is True
+    assert ungrounded == []
