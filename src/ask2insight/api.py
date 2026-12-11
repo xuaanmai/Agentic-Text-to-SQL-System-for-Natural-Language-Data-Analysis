@@ -17,7 +17,7 @@ from ask2insight.exceptions import Ask2InsightError, CSVUploadError, DatasetNotF
 from ask2insight.graph import Ask2InsightGraph
 from ask2insight.ingestion.dataset_registry import DatasetMetadata, DatasetRegistry
 from ask2insight.llm.anthropic_client import AnthropicClient
-from ask2insight.llm.base import LLMClient
+from ask2insight.llm.base import LLMClient, LLMMessage
 from ask2insight.llm.openai_client import OpenAIClient
 from ask2insight.memory.session import SessionStore
 from ask2insight.models.sql_generation import ArcticClient
@@ -96,6 +96,7 @@ def create_app(
     api.state.registry = active_registry
     api.state.session_store = active_sessions
     api.state.graph = active_graph
+    meaning_cache: dict[tuple[str, str, str], str] = {}
 
     @api.post("/api/v1/datasets/upload", response_model=DatasetMetadata)
     async def upload_dataset(
@@ -171,6 +172,62 @@ def create_app(
             }
         except DatasetNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @api.get("/api/v1/datasets/{dataset_id}/tables/{table_name}/columns/{column_name}/stats")
+    def column_stats(
+        dataset_id: str,
+        table_name: str,
+        column_name: str,
+        include_meaning: bool = True,
+    ) -> dict[str, Any]:
+        try:
+            stats = active_registry.get_column_stats(
+                dataset_id=dataset_id,
+                table_name=table_name,
+                column_name=column_name,
+            )
+        except DatasetNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+        cache_key = (dataset_id, table_name, column_name)
+        meaning = meaning_cache.get(cache_key)
+        if meaning is None and include_meaning:
+            llm_client = active_graph.llm_client
+            if llm_client is not None:
+                try:
+                    prompt = (
+                        "Hãy giải thích ngắn gọn trong 1 câu tiếng Việt (không dùng markdown) "
+                        f"ý nghĩa của cột `{column_name}` (kiểu `{stats['dtype']}`) trong ngữ cảnh "
+                        f"bảng `{table_name}`.\n"
+                        "Yêu cầu định dạng: Bắt đầu trực tiếp bằng cụm \"Mô tả ...\" "
+                        "(ví dụ: \"Mô tả mức độ thu nhập hoặc hoàn cảnh gia đình của sinh viên.\"). "
+                        "Tuyệt đối KHÔNG lặp lại tên cột hay tên bảng/bộ dữ liệu trong câu trả lời.\n"
+                        f"Các cột liên quan trong bảng: {', '.join(stats.get('all_columns', []))}\n"
+                        f"Một số giá trị mẫu: {stats.get('sample_values', [])}"
+                    )
+                    resp = llm_client.complete(
+                        [LLMMessage(role="user", content=prompt)],
+                        temperature=0.1,
+                        max_tokens=160,
+                    )
+                    text = resp.content.strip()
+                    if text:
+                        meaning = text
+                        meaning_cache[cache_key] = meaning
+                except (Ask2InsightError, ValueError, RuntimeError, OSError):
+                    meaning = None
+
+        if not meaning:
+            samples = ", ".join(stats.get("sample_values", [])[:3])
+            kind_label = "dữ liệu số" if stats["kind"] == "numeric" else "dữ liệu phân loại/chữ"
+            meaning = (
+                f"Mô tả {kind_label} (kiểu {stats['dtype']})"
+                + (f", ví dụ giá trị: {samples}." if samples else ".")
+            )
+
+        stats.pop("all_columns", None)
+        stats["meaning"] = meaning
+        return stats
 
     @api.delete("/api/v1/datasets/{dataset_id}")
     def delete_dataset(dataset_id: str) -> dict[str, str]:

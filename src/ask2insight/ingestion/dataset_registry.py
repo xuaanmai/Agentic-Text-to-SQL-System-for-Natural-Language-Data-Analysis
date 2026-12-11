@@ -233,6 +233,98 @@ class DatasetRegistry:
             col_names = [desc[0] for desc in (cursor.description or [])]
             return [dict(zip(col_names, row, strict=True)) for row in cursor.fetchall()]
 
+    def get_column_stats(
+        self,
+        dataset_id: str,
+        table_name: str,
+        column_name: str,
+        max_categories: int = 200,
+    ) -> dict[str, Any]:
+        """Compute basic, numeric (mean/min/Q1/median/Q3/max) or categorical stats for a column."""
+        metadata = self.get_dataset(dataset_id)
+        table_meta = next((t for t in metadata.tables if t.table_name == table_name), None)
+        if table_meta is None:
+            raise DatasetNotFoundError(
+                f"Không tìm thấy bảng '{table_name}' trong dataset '{dataset_id}'"
+            )
+
+        col_meta = next((c for c in table_meta.columns if c.name == column_name), None)
+        if col_meta is None:
+            raise DatasetNotFoundError(
+                f"Không tìm thấy cột '{column_name}' trong bảng '{table_name}'"
+            )
+
+        quoted_table = '"' + table_name.replace('"', '""') + '"'
+        quoted_col = '"' + column_name.replace('"', '""') + '"'
+        dtype_upper = col_meta.dtype.upper()
+        is_numeric = any(
+            tok in dtype_upper
+            for tok in ("INT", "DOUBLE", "FLOAT", "DECIMAL", "NUMERIC", "REAL")
+        )
+
+        db_path = self.get_db_path(dataset_id)
+        with duckdb.connect(str(db_path), read_only=True) as con:
+            counts_row = con.execute(
+                f"SELECT COUNT(*), COUNT({quoted_col}), COUNT(DISTINCT {quoted_col}) "
+                f"FROM {quoted_table}"
+            ).fetchone()
+            total_rows = int(counts_row[0]) if counts_row else 0
+            non_null_count = int(counts_row[1]) if counts_row else 0
+            distinct_count = int(counts_row[2]) if counts_row else 0
+
+            sample_rows = con.execute(
+                f"SELECT DISTINCT CAST({quoted_col} AS VARCHAR) FROM {quoted_table} "
+                f"WHERE {quoted_col} IS NOT NULL LIMIT 5"
+            ).fetchall()
+            sample_values = [str(r[0]) for r in sample_rows]
+
+            numeric_stats: dict[str, float | None] | None = None
+            value_counts: list[dict[str, Any]] = []
+
+            if is_numeric:
+                num_row = con.execute(
+                    f"SELECT AVG(CAST({quoted_col} AS DOUBLE)), "
+                    f"MIN(CAST({quoted_col} AS DOUBLE)), "
+                    f"QUANTILE_CONT(CAST({quoted_col} AS DOUBLE), 0.25), "
+                    f"QUANTILE_CONT(CAST({quoted_col} AS DOUBLE), 0.50), "
+                    f"QUANTILE_CONT(CAST({quoted_col} AS DOUBLE), 0.75), "
+                    f"MAX(CAST({quoted_col} AS DOUBLE)) "
+                    f"FROM {quoted_table} WHERE {quoted_col} IS NOT NULL"
+                ).fetchone()
+                if num_row is not None:
+                    numeric_stats = {
+                        "mean": round(float(num_row[0]), 4) if num_row[0] is not None else None,
+                        "min": round(float(num_row[1]), 4) if num_row[1] is not None else None,
+                        "q1": round(float(num_row[2]), 4) if num_row[2] is not None else None,
+                        "median": round(float(num_row[3]), 4) if num_row[3] is not None else None,
+                        "q3": round(float(num_row[4]), 4) if num_row[4] is not None else None,
+                        "max": round(float(num_row[5]), 4) if num_row[5] is not None else None,
+                    }
+            else:
+                cat_rows = con.execute(
+                    f"SELECT CAST({quoted_col} AS VARCHAR) AS val, COUNT(*) AS cnt "
+                    f"FROM {quoted_table} WHERE {quoted_col} IS NOT NULL "
+                    f"GROUP BY 1 ORDER BY cnt DESC, val ASC LIMIT ?",
+                    [max(1, int(max_categories))],
+                ).fetchall()
+                value_counts = [{"value": str(r[0]), "count": int(r[1])} for r in cat_rows]
+
+        return {
+            "dataset_id": dataset_id,
+            "table_name": table_name,
+            "column_name": column_name,
+            "dtype": col_meta.dtype,
+            "kind": "numeric" if is_numeric else "categorical",
+            "total_rows": total_rows,
+            "non_null_count": non_null_count,
+            "null_count": max(0, total_rows - non_null_count),
+            "distinct_count": distinct_count,
+            "numeric_stats": numeric_stats,
+            "value_counts": value_counts,
+            "sample_values": sample_values,
+            "all_columns": [c.name for c in table_meta.columns],
+        }
+
     def delete_table(self, dataset_id: str, table_name: str) -> DatasetMetadata:
         """Drop a table from the dataset's DuckDB file and update metadata.json."""
         metadata = self.get_dataset(dataset_id)

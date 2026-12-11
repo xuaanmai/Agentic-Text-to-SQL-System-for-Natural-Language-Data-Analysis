@@ -95,6 +95,43 @@ def test_get_table_preview_pagination_and_sorting(tmp_path: Path) -> None:
     assert [r["id"] for r in txt_asc] == [2, 3, 1]
 
 
+def test_get_column_stats_numeric_and_categorical(tmp_path: Path) -> None:
+    registry = DatasetRegistry(tmp_path)
+    csv_bytes = (
+        b"city,amount\n"
+        b"Hanoi,10\n"
+        b"HCM,20\n"
+        b"Hanoi,30\n"
+        b"Danang,40\n"
+        b"Hanoi,\n"
+    )
+    meta = registry.create_dataset("StatsTest", [("stats.csv", csv_bytes)])
+    table_name = meta.tables[0].table_name
+
+    num_stats = registry.get_column_stats(meta.dataset_id, table_name, "amount")
+    assert num_stats["kind"] == "numeric"
+    assert num_stats["total_rows"] == 5
+    assert num_stats["non_null_count"] == 4
+    assert num_stats["null_count"] == 1
+    assert num_stats["numeric_stats"] is not None
+    assert num_stats["numeric_stats"]["mean"] == 25.0
+    assert num_stats["numeric_stats"]["min"] == 10.0
+    assert num_stats["numeric_stats"]["q1"] == 17.5
+    assert num_stats["numeric_stats"]["median"] == 25.0
+    assert num_stats["numeric_stats"]["q3"] == 32.5
+    assert num_stats["numeric_stats"]["max"] == 40.0
+
+    cat_stats = registry.get_column_stats(meta.dataset_id, table_name, "city")
+    assert cat_stats["kind"] == "categorical"
+    assert cat_stats["non_null_count"] == 5
+    assert cat_stats["distinct_count"] == 3
+    assert cat_stats["value_counts"] == [
+        {"value": "Hanoi", "count": 3},
+        {"value": "Danang", "count": 1},
+        {"value": "HCM", "count": 1},
+    ]
+
+
 def test_empty_or_invalid_csv_raises_error(tmp_path: Path) -> None:
     registry = DatasetRegistry(tmp_path)
 
