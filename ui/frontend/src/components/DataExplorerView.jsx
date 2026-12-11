@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, Database, Loader2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Database, Info, Loader2, X } from "lucide-react";
 
 const PAGE_SIZE = 30;
 
@@ -26,6 +26,11 @@ export default function DataExplorerView({ dataset }) {
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState("");
+  const [colStatsOpen, setColStatsOpen] = useState(false);
+  const [colStatsLoading, setColStatsLoading] = useState(false);
+  const [colStatsError, setColStatsError] = useState("");
+  const [colStats, setColStats] = useState(null);
+  const [activeColName, setActiveColName] = useState("");
 
   const scrollWrapRef = useRef(null);
   const sentinelRef = useRef(null);
@@ -124,6 +129,29 @@ export default function DataExplorerView({ dataset }) {
     }
   };
 
+  const openColumnStats = async (colName) => {
+    if (!dataset?.dataset_id || !selectedTable) return;
+    setActiveColName(colName);
+    setColStatsOpen(true);
+    setColStatsLoading(true);
+    setColStatsError("");
+    setColStats(null);
+    try {
+      const res = await fetch(
+        `/api/v1/datasets/${encodeURIComponent(dataset.dataset_id)}/tables/${encodeURIComponent(
+          selectedTable
+        )}/columns/${encodeURIComponent(colName)}/stats`
+      );
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Không tải được thông tin cột");
+      setColStats(data);
+    } catch (err) {
+      setColStatsError(err.message);
+    } finally {
+      setColStatsLoading(false);
+    }
+  };
+
   if (!dataset) {
     return (
       <div className="empty-state">
@@ -192,10 +220,16 @@ export default function DataExplorerView({ dataset }) {
                   return (
                     <th key={col.name}>
                       <div className="th-inner">
-                        <div className="th-label">
+                        <button
+                          type="button"
+                          className="th-col-btn"
+                          title="Nhấn để xem mô tả và thống kê chi tiết cột này"
+                          onClick={() => openColumnStats(col.name)}
+                        >
                           <span>{col.name}</span>
                           <span className="th-type">{isNum ? "Số" : "Chữ"}</span>
-                        </div>
+                          <Info size={11} className="th-info-icon" />
+                        </button>
                         <div className="sort-controls">
                           <button
                             type="button"
@@ -257,6 +291,136 @@ export default function DataExplorerView({ dataset }) {
           ) : null}
         </div>
       </div>
+
+      {colStatsOpen && (
+        <div className="modal" role="dialog" aria-modal="true" aria-label="Thông tin cột">
+          <div className="modal-backdrop" onClick={() => setColStatsOpen(false)} />
+          <div className="modal-dialog col-stats-dialog">
+            <div className="modal-header">
+              <div>
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <strong>{activeColName}</strong>
+                  {colStats?.dtype && <span className="pill pill-accent">{colStats.dtype}</span>}
+                </div>
+                <div className="modal-sub">Bảng: {selectedTable}</div>
+              </div>
+              <button
+                type="button"
+                className="btn btn-ghost btn-xs"
+                onClick={() => setColStatsOpen(false)}
+              >
+                <X size={15} />
+              </button>
+            </div>
+
+            <div className="modal-body">
+              {colStatsLoading ? (
+                <div className="explorer-loading" style={{ padding: 28 }}>
+                  <Loader2 size={18} className="spin-icon" /> Đang phân tích thông số cột...
+                </div>
+              ) : colStatsError ? (
+                <div className="callout callout-warn">Lỗi: {colStatsError}</div>
+              ) : colStats ? (
+                <>
+                  <div className="col-meaning-box">
+                    <div className="callout-title">Ý nghĩa cột</div>
+                    <div>{colStats.meaning}</div>
+                  </div>
+
+                  <div className="col-stats-grid">
+                    <div className="metric-card">
+                      <div className="metric-label">Kiểu dữ liệu</div>
+                      <div className="metric-val metric-val-sm">{colStats.dtype}</div>
+                    </div>
+                    <div className="metric-card">
+                      <div className="metric-label">Bản ghi không null</div>
+                      <div className="metric-val metric-val-sm">
+                        {colStats.non_null_count.toLocaleString()} /{" "}
+                        {colStats.total_rows.toLocaleString()}
+                      </div>
+                    </div>
+                    <div className="metric-card">
+                      <div className="metric-label">Bản ghi null</div>
+                      <div className="metric-val metric-val-sm">
+                        {colStats.null_count.toLocaleString()}
+                      </div>
+                    </div>
+                  </div>
+
+                  {colStats.kind === "numeric" && colStats.numeric_stats ? (
+                    <div>
+                      <div className="section-header" style={{ marginBottom: 8 }}>
+                        <span>Thống kê phân phối (Cột số)</span>
+                      </div>
+                      <div className="table-wrap">
+                        <table className="data-table">
+                          <thead>
+                            <tr>
+                              <th>Chỉ số</th>
+                              <th style={{ textAlign: "right" }}>Giá trị</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {[
+                              ["Mean (Trung bình)", colStats.numeric_stats.mean],
+                              ["Min", colStats.numeric_stats.min],
+                              ["Q1 (25%)", colStats.numeric_stats.q1],
+                              ["Median (50%)", colStats.numeric_stats.median],
+                              ["Q3 (75%)", colStats.numeric_stats.q3],
+                              ["Max", colStats.numeric_stats.max],
+                            ].map(([label, val]) => (
+                              <tr key={label}>
+                                <td>{label}</td>
+                                <td style={{ textAlign: "right", fontFamily: "var(--font-mono)" }}>
+                                  {val ?? "-"}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  ) : (
+                    <div>
+                      <div className="section-header" style={{ marginBottom: 8 }}>
+                        <span>
+                          Giá trị độc lập: {colStats.distinct_count.toLocaleString()} giá trị
+                        </span>
+                      </div>
+                      <div className="table-wrap col-cat-table-wrap">
+                        <table className="data-table">
+                          <thead>
+                            <tr>
+                              <th>Giá trị</th>
+                              <th style={{ textAlign: "right" }}>Số bản ghi</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {(colStats.value_counts || []).map((item, idx) => (
+                              <tr key={idx}>
+                                <td title={item.value}>{item.value}</td>
+                                <td style={{ textAlign: "right" }}>
+                                  {item.count.toLocaleString()}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                      {colStats.distinct_count > (colStats.value_counts || []).length && (
+                        <div className="dataset-meta" style={{ marginTop: 6 }}>
+                          Đang hiển thị {(colStats.value_counts || []).length} giá trị phổ biến nhất
+                          trên tổng số {colStats.distinct_count.toLocaleString()} giá trị độc lập.
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

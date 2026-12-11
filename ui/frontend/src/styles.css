@@ -573,6 +573,34 @@ table.data-table.explorer-table {
   background: var(--bg-card);
 }
 .th-inner { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.th-col-btn {
+  background: transparent;
+  border: none;
+  color: inherit;
+  font: inherit;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.th-col-btn:hover { background: var(--bg-hover); color: #fff; }
+.th-info-icon { opacity: 0.55; }
+.th-col-btn:hover .th-info-icon { opacity: 1; color: #a5b4fc; }
+.col-stats-dialog { width: min(560px, 92vw); }
+.col-meaning-box {
+  background: rgba(99, 102, 241, 0.1);
+  border: 1px solid rgba(99, 102, 241, 0.3);
+  border-radius: 10px;
+  padding: 11px 13px;
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+.col-stats-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.col-stats-grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.metric-val-sm { font-size: 15px; word-break: break-word; }
+.col-cat-table-wrap { max-height: 260px; overflow-y: auto; }
 .th-label { display: flex; align-items: center; gap: 6px; }
 .th-type {
   font-size: 10px;
