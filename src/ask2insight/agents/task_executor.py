@@ -117,7 +117,12 @@ def _execute_single_sql_task(
     complexity = state.route_decision.complexity if state.route_decision else 2
 
     mode = "initial"
-    active_question = task.question
+    expected_hint = (
+        f"\n(Suggested output column aliases: {', '.join(task.expected_columns)})"
+        if task.expected_columns
+        else ""
+    )
+    active_question = f"{task.question}{expected_hint}"
     last_error = ""
     last_suggested_fix = ""
     target_columns: list[str] = []

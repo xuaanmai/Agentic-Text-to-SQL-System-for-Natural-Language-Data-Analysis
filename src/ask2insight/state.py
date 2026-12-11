@@ -224,6 +224,7 @@ class AgentState(BaseModel):
     schema_context: SchemaContext | None = None
     plan: Plan | None = None
     evidences: dict[str, Evidence] = Field(default_factory=dict)
+    prior_evidences: dict[str, Evidence] = Field(default_factory=dict)
     python_outputs: dict[str, Any] = Field(default_factory=dict)
     insight: Insight | None = None
     charts: list[ChartArtifact] = Field(default_factory=list)

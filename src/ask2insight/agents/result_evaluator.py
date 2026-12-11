@@ -170,12 +170,22 @@ class ResultEvaluator:
             actual_lower = {str(col).lower() for col in df.columns}
             missing = [col for col in task.expected_columns if col.lower() not in actual_lower]
             if missing:
-                return EvaluationDecision(
-                    action="repair_sql",
-                    reason=f"Kết quả thiếu các cột kỳ vọng: {missing}",
-                    missing_columns=missing,
-                    suggested_fix=f"Đảm bảo SELECT trả về đủ các cột: {missing}",
-                )
+                schema_cols_lower = {
+                    col.name.lower()
+                    for tbl in schema_ctx.tables
+                    for col in tbl.columns
+                }
+                missing_schema_cols = [c for c in missing if c.lower() in schema_cols_lower]
+                # Only force SQL repair if the query returned fewer columns than expected
+                # or actually omitted a real schema column; allow reasonable aggregate aliases
+                # (e.g. `student_count` instead of `count`).
+                if len(df.columns) < len(task.expected_columns) or missing_schema_cols:
+                    return EvaluationDecision(
+                        action="repair_sql",
+                        reason=f"Kết quả thiếu các cột kỳ vọng: {missing}",
+                        missing_columns=missing,
+                        suggested_fix=f"Đảm bảo SELECT trả về đủ các cột: {missing}",
+                    )
 
         # Tier 2: Light LLM only for analysis route with complexity >= 2
         if self.llm is not None and route == "analysis" and complexity >= 2:

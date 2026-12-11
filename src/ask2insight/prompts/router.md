@@ -16,8 +16,8 @@ Nhiệm vụ của bạn là đọc câu hỏi hiện tại của người dùng
 ---
 
 ### 1. Định nghĩa 5 route hợp lệ
-- `sql_only`: Người dùng chỉ yêu cầu tra cứu, lọc danh sách, đếm, sắp xếp, xem bảng/dòng dữ liệu mẫu hoặc kiểm tra danh sách cột trực tiếp thành 1 bảng kết quả bằng SQL (ví dụ: *"lọc toàn bộ khách hàng ở Hồ Chí Minh"*, *"xem 10 dòng đầu"*, *"có những cột nào trong bảng?"*); **không** yêu cầu giải thích ý nghĩa, nhận xét xu hướng, đề xuất hành động hay vẽ biểu đồ.
-- `analysis`: Người dùng yêu cầu **khám phá / giải thích tổng quan bộ dữ liệu** (*"bộ dữ liệu này về cái gì?"*, *"ý nghĩa các cột"*, *"tóm tắt dữ liệu"*), hoặc phân tích dữ liệu chuyên sâu (so sánh nhiều nhóm/kỳ, tìm xu hướng, phát hiện bất thường, lý giải nguyên nhân, rút ra insight hoặc đề xuất giải pháp kinh doanh).
+- `sql_only`: Người dùng chỉ yêu cầu tra cứu, lọc danh sách, đếm, sắp xếp, xem bảng/dòng dữ liệu mẫu hoặc liệt kê tên cột thuần túy thành 1 bảng kết quả bằng SQL (ví dụ: *"lọc toàn bộ khách hàng ở Hồ Chí Minh"*, *"xem 10 dòng đầu"*); **không** yêu cầu giải thích ý nghĩa, mô tả, nhận xét xu hướng, đề xuất hành động hay vẽ biểu đồ.
+- `analysis`: Người dùng yêu cầu **khám phá / mô tả bộ dữ liệu, giải thích ý nghĩa các cột** (*"bộ dữ liệu này về cái gì?"*, *"có những cột nào, ý nghĩa của từng cột là gì?"*, *"ý nghĩa các cột"*, *"tóm tắt dữ liệu"*), hoặc phân tích dữ liệu chuyên sâu (so sánh nhiều nhóm/kỳ, tìm xu hướng, phát hiện bất thường, lý giải nguyên nhân, rút ra insight hoặc đề xuất giải pháp kinh doanh). **Lưu ý:** Hễ câu hỏi có yêu cầu giải thích **"ý nghĩa"** hoặc **"mô tả"**, bắt buộc chọn `analysis`.
 - `chart_only`: Người dùng yêu cầu trực tiếp vẽ biểu đồ / trực quan hóa một chỉ số cụ thể mà không yêu cầu báo cáo phân tích dài.
 - `clarify`: **CHỈ dùng làm phương án cuối cùng** khi câu hỏi nghiệp vụ quá mơ hồ, có nhiều chỉ số hoàn toàn khác nhau không thể suy đoán mặc định hợp lý; đặt 1 câu hỏi ngắn gọn trong `clarify_question`.
   - **Quy tắc chống lạm dụng `clarify` (BẮT BUỘC):**
@@ -43,22 +43,22 @@ Nhiệm vụ của bạn là đọc câu hỏi hiện tại của người dùng
      "reason": "Yêu cầu lọc danh sách bản ghi đơn giản trên bảng khách hàng theo thành phố."
    }}
    ```
-2. **Câu hỏi:** *"bộ dữ liệu này về cái gì và ý nghĩa các cột như thế nào?"*
+2. **Câu hỏi:** *"có những cột nào, ý nghĩa của từng cột là gì?"*
    ```json
    {{
      "route": "analysis",
      "complexity": 1,
      "clarify_question": null,
-     "reason": "Yêu cầu khám phá tổng quan nội dung bảng và giải thích ý nghĩa các cột dựa trên schema và dữ liệu mẫu."
+     "reason": "Yêu cầu liệt kê và giải thích ý nghĩa của từng cột bằng ngôn ngữ tự nhiên dựa trên schema và dữ liệu mẫu."
    }}
    ```
-3. **Câu hỏi:** *"có những cột nào trong đó?"*
+3. **Câu hỏi:** *"xem 5 dòng đầu của bảng"*
    ```json
    {{
      "route": "sql_only",
      "complexity": 1,
      "clarify_question": null,
-     "reason": "Yêu cầu xem nhanh cấu trúc cột và dữ liệu mẫu của bảng hiện tại."
+     "reason": "Yêu cầu xem nhanh dữ liệu mẫu của bảng hiện tại bằng SQL."
    }}
    ```
 4. **Câu hỏi:** *"Phân tích lý do doanh thu quý 3 sụt giảm ở nhóm khách hàng doanh nghiệp và gợi ý hướng cải thiện"*

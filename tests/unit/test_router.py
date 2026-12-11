@@ -10,7 +10,7 @@ from ask2insight.agents.router import run_router
 from ask2insight.budget import BudgetController
 from ask2insight.llm.base import LLMClient, LLMMessage, LLMResponse
 from ask2insight.memory.session import SessionStore
-from ask2insight.state import AgentState, FinalResponse, RouteDecision
+from ask2insight.state import AgentState, Evidence, FinalResponse, RouteDecision
 
 
 class _MockLLM(LLMClient):
@@ -163,3 +163,10 @@ def test_session_store_no_clarify_snowball_and_supports_cancel(tmp_path: Path) -
     )
     assert s4.question == "bộ dữ liệu này về cái gì?"
     assert store.get("sess2").pending_clarify is False  # type: ignore[union-attr]
+
+    # Turn 4: prior evidences are stored in prior_evidences, never leaked into fresh state.evidences
+    s4.evidences["e1"] = Evidence(id="e1", task_id="t1", sql="SELECT 1", n_rows=1, columns=["a"])
+    store.save_turn("sess2", s4)
+    s5 = store.build_agent_state("sess2", "ds1", "db.duckdb", "câu hỏi mới")
+    assert s5.evidences == {}
+    assert "e1" in s5.prior_evidences

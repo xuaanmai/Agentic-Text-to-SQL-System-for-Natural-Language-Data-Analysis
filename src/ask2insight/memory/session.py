@@ -139,7 +139,7 @@ class SessionStore:
             raw_question=question,
             conversation_history=history_dicts,
             schema_context=prior_schema,
-            evidences=prior_evidences,
+            prior_evidences=prior_evidences,
         )
 
     def save_turn(self, session_id: str, state: AgentState) -> SessionRecord:

@@ -126,7 +126,9 @@ class Ask2InsightGraph:
             )
             return state
 
-        if route == "chart_only" and state.evidences:
+        chart_evidences = state.evidences or state.prior_evidences
+        if route == "chart_only" and chart_evidences:
+            state.evidences = dict(chart_evidences)
             t0 = time.perf_counter()
             tok0 = _total_tokens(budget)
             if self.llm_client is not None:
@@ -143,6 +145,7 @@ class Ask2InsightGraph:
                 state = run_responder(state, self.config)
                 active_tracer.log(node="responder", route=route, decision_reason="chart_only_done")
                 return state
+            state.evidences = {}
             active_tracer.log(
                 node="analyst_chart_only",
                 route=route,

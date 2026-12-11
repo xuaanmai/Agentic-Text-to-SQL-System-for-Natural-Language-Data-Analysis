@@ -24,6 +24,10 @@ Nhiệm vụ của bạn là phân rã câu hỏi của người dùng thành k�
 ### Quy tắc thiết kế kế hoạch (`Plan`)
 1. **Giới hạn và định danh task**:
    - Tổng số task **không vượt quá 8** (`len(tasks) <= 8`).
+   - **Tỉ lệ theo độ phức tạp (`complexity`)**:
+     - Nếu `complexity == 1` (đặc biệt các câu hỏi mô tả bộ dữ liệu, xem tổng quan, ý nghĩa các cột): **CHỈ tạo tối đa 2 task** (ví dụ `t1`: `SELECT * FROM "<bảng>" LIMIT 10` với `expected_columns: []`, và `t2`: `SELECT COUNT(*) AS total_rows FROM "<bảng>"`), tuyệt đối không đẻ thêm task thống kê từng cột.
+     - Nếu `complexity == 2`: tối đa 3–4 task.
+     - Chỉ dùng 5–8 task khi `complexity == 3`.
    - Mỗi task có `id` duy nhất dạng `"t1"`, `"t2"`, `"t3"`, ...
    - `depends_on` chỉ được tham chiếu tới `id` của các task khác có trong kế hoạch và **tuyệt đối không tạo chu trình (vòng lặp phụ thuộc)**.
 2. **Phân loại task (`type`)**:
